@@ -796,6 +796,7 @@ void printHelp() {
   Serial.println("  r          - reproduz com o numero de repeticoes configurado");
   Serial.println("  r 10       - reproduz 10 vezes; r loop = continuo ate receber x");
   Serial.println("  x          - para o registro ou a reproducao (servo segura a posicao)");
+  Serial.println("  e          - EMERGENCIA: para tudo e desliga o torque");
   Serial.println("  d          - imprime as amostras em CSV no Monitor Serial");
   Serial.println("  c          - apaga a trajetoria da RAM e da flash");
   Serial.println("  s          - salva a trajetoria atual na flash");
@@ -996,6 +997,14 @@ void executeCommand(String command) {
     }
     case 'x':
       if (!stopActivity()) Serial.println("Nada em execucao.");
+      break;
+    case 'e':
+      stopActivity();
+      if (setTorque(false)) {
+        Serial.println("EMERGENCIA: movimento parado e torque desligado.");
+      } else {
+        Serial.println("EMERGENCIA: movimento parado, mas falha ao desligar o torque!");
+      }
       break;
     case 'd':
       dumpSamplesAsCsv();
