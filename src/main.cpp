@@ -59,6 +59,10 @@ bool trajectoryStored = false;
 // Repetições: 0 = contínuo até receber x.
 uint16_t playbackRepetitions = 1;
 uint16_t currentRepetition = 0;
+// Escala de tempo da reprodução (100% = velocidade ensinada).
+uint8_t playbackSpeedPercent = 100;
+constexpr uint8_t MIN_SPEED_PERCENT = 10;
+constexpr uint8_t MAX_SPEED_PERCENT = 100;
 Preferences storage;
 bool awaitingMoveTarget = false;
 uint32_t loggingStartedAt = 0;
@@ -408,12 +412,19 @@ bool updateServoTelemetry() {
   return true;
 }
 
+// Tempo da trajetória (na escala ensinada) já percorrido pela reprodução.
+uint32_t playbackElapsedMs() {
+  if (!playing || movingToPlaybackStart) return 0;
+  return static_cast<uint32_t>(
+      (static_cast<uint64_t>(millis() - playbackStartedAt) * playbackSpeedPercent) / 100);
+}
+
 void emitTelemetry() {
   if (!telemetry.valid) {
     Serial.printf("@T,0,0,0,0,0,0,0,0,0,0,255,0,%u,%u,%u,%u,%u,%lu\n",
                   torqueEnabled, logging, playing, static_cast<unsigned int>(sampleCount),
                   static_cast<unsigned int>(nextPlaybackSample),
-                  static_cast<unsigned long>(playing ? millis() - playbackStartedAt : 0));
+                  static_cast<unsigned long>(playbackElapsedMs()));
     return;
   }
 
@@ -428,7 +439,7 @@ void emitTelemetry() {
                 telemetry.status, telemetry.moving, torqueEnabled, logging, playing,
                 static_cast<unsigned int>(sampleCount),
                 static_cast<unsigned int>(nextPlaybackSample),
-                static_cast<unsigned long>(playing ? millis() - playbackStartedAt : 0));
+                static_cast<unsigned long>(playbackElapsedMs()));
 }
 
 void updateTelemetry() {
@@ -525,6 +536,8 @@ void loadTrajectory() {
 }
 
 void loadSettings() {
+  playbackSpeedPercent = constrain(storage.getUChar("vel", 100), MIN_SPEED_PERCENT,
+                                   MAX_SPEED_PERCENT);
   playbackRepetitions = storage.getUShort("reps", 1);
 }
 
@@ -702,7 +715,8 @@ void updatePlayback() {
     return;
   }
 
-  const uint32_t elapsed = now - playbackStartedAt;
+  // O relógio da trajetória anda mais devagar quando a velocidade é < 100%.
+  const uint32_t elapsed = playbackElapsedMs();
   if (elapsed < samples[nextPlaybackSample].timeMs) return;
 
   uint16_t actualTicks = 0;
@@ -719,7 +733,7 @@ void updatePlayback() {
       decodeSignedPosition(actualTicks), previousTargetTicks);
   const uint16_t speed = speedForSegment(
       actualContinuousTicks, previousTargetTicks, currentTargetTicks,
-      current.timeMs - previous.timeMs);
+      (current.timeMs - previous.timeMs) * 100 / playbackSpeedPercent);
   if (!commandPosition(currentTargetTicks, speed)) {
     stopPlaybackWithError("Falha durante a reproducao.");
     return;
@@ -782,6 +796,7 @@ void printHelp() {
   Serial.println("  s          - salva a trajetoria atual na flash");
   Serial.println("  u          - importa CSV: envie tempo_ms,ticks_continuos e finalize com fim");
   Serial.println("  o          - desabilita o torque do servo");
+  Serial.println("  vel 60     - velocidade da reproducao em % (10 a 100)");
   Serial.println("  rep 5      - repeticoes padrao (0 = continuo)");
   Serial.println("  h          - mostra esta ajuda");
 }
@@ -821,6 +836,17 @@ bool commandIs(const String &command, const char *word) {
 // Comandos de palavra inteira (ajustes). Retorna true se tratou o comando.
 bool executeSettingCommand(const String &command) {
   long value = 0;
+  if (commandIs(command, "vel")) {
+    if (!parseIntegerArgument(command, 3, value) || value < MIN_SPEED_PERCENT ||
+        value > MAX_SPEED_PERCENT) {
+      Serial.printf("Use vel %u a %u.\n", MIN_SPEED_PERCENT, MAX_SPEED_PERCENT);
+      return true;
+    }
+    playbackSpeedPercent = static_cast<uint8_t>(value);
+    storage.putUChar("vel", playbackSpeedPercent);
+    Serial.printf("Velocidade da reproducao: %u%%.\n", playbackSpeedPercent);
+    return true;
+  }
   if (commandIs(command, "rep")) {
     if (!parseIntegerArgument(command, 3, value) || value < 0 || value > 999) {
       Serial.println("Use rep 0 a 999 (0 = continuo).");
