@@ -63,6 +63,9 @@ uint16_t currentRepetition = 0;
 uint8_t playbackSpeedPercent = 100;
 constexpr uint8_t MIN_SPEED_PERCENT = 10;
 constexpr uint8_t MAX_SPEED_PERCENT = 100;
+// Posição neutra (0° do tornozelo) e sentido de exibição, salvos na flash.
+int32_t neutralTicks = 0;
+bool invertDirection = false;
 Preferences storage;
 bool awaitingMoveTarget = false;
 uint32_t loggingStartedAt = 0;
@@ -536,6 +539,8 @@ void loadTrajectory() {
 }
 
 void loadSettings() {
+  neutralTicks = storage.getInt("zero", 0);
+  invertDirection = storage.getBool("inv", false);
   playbackSpeedPercent = constrain(storage.getUChar("vel", 100), MIN_SPEED_PERCENT,
                                    MAX_SPEED_PERCENT);
   playbackRepetitions = storage.getUShort("reps", 1);
@@ -798,6 +803,8 @@ void printHelp() {
   Serial.println("  o          - desabilita o torque do servo");
   Serial.println("  vel 60     - velocidade da reproducao em % (10 a 100)");
   Serial.println("  rep 5      - repeticoes padrao (0 = continuo)");
+  Serial.println("  zero       - define a posicao atual como neutra (0 graus)");
+  Serial.println("  inv 0|1    - inverte o sentido exibido do angulo");
   Serial.println("  h          - mostra esta ajuda");
 }
 
@@ -855,6 +862,27 @@ bool executeSettingCommand(const String &command) {
     playbackRepetitions = static_cast<uint16_t>(value);
     storage.putUShort("reps", playbackRepetitions);
     Serial.printf("Repeticoes: %u.\n", playbackRepetitions);
+    return true;
+  }
+  if (commandIs(command, "zero")) {
+    uint16_t ticks = 0;
+    if (!enableFullAngleFeedback() || !readPresentPosition(ticks)) {
+      Serial.println("Falha ao ler a posicao para definir o neutro.");
+      return true;
+    }
+    neutralTicks = decodeSignedPosition(ticks);
+    storage.putInt("zero", neutralTicks);
+    Serial.printf("Posicao neutra definida em %ld ticks.\n", neutralTicks);
+    return true;
+  }
+  if (commandIs(command, "inv")) {
+    if (!parseIntegerArgument(command, 3, value) || (value != 0 && value != 1)) {
+      Serial.println("Use inv 0 ou inv 1.");
+      return true;
+    }
+    invertDirection = value == 1;
+    storage.putBool("inv", invertDirection);
+    Serial.printf("Sentido %s.\n", invertDirection ? "invertido" : "normal");
     return true;
   }
   return false;
