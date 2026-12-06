@@ -50,13 +50,15 @@ int32_t recordedContinuousTicks = 0;
 bool hasRecordedSample = false;
 bool logging = false;
 bool playing = false;
-bool repeatPlayback = false;
 bool torqueEnabled = false;
 bool uploadingSamples = false;
 // O bit 2 de Phase seleciona 0,0146 RPM (fino) em vez de 0,732 RPM.
 bool usesFineSpeedUnit = false;
 bool movingToPlaybackStart = false;
 bool trajectoryStored = false;
+// Repetições: 0 = contínuo até receber x.
+uint16_t playbackRepetitions = 1;
+uint16_t currentRepetition = 0;
 Preferences storage;
 bool awaitingMoveTarget = false;
 uint32_t loggingStartedAt = 0;
@@ -522,6 +524,10 @@ void loadTrajectory() {
                 static_cast<unsigned int>(sampleCount));
 }
 
+void loadSettings() {
+  playbackRepetitions = storage.getUShort("reps", 1);
+}
+
 void clearTrajectory(bool fromFlash) {
   sampleCount = 0;
   previousRecordedTicks = 0;
@@ -589,6 +595,7 @@ bool isNearContinuousTarget(uint16_t rawTicks, int32_t targetTicks) {
 void stopPlaybackWithError(const char *message) {
   playing = false;
   movingToPlaybackStart = false;
+  currentRepetition = 0;
   Serial.printf("@D,PLAY_ERROR,%s\n", message);
   Serial.println(message);
 }
@@ -682,11 +689,14 @@ void updatePlayback() {
           decodeSignedPosition(actualTicks), finalTargetTicks);
       Serial.printf("@D,PLAY_DONE,actual=%ld,target=%ld\n", finalActualTicks,
                     finalTargetTicks);
-      if (repeatPlayback) {
-        Serial.println("Reproducao concluida. Reiniciando pelo ponto inicial.");
+      if (playbackRepetitions == 0 || currentRepetition < playbackRepetitions) {
+        ++currentRepetition;
+        Serial.printf("Repeticao %u concluida. Reiniciando pelo ponto inicial.\n",
+                      currentRepetition - 1);
         startPlayback();
       } else {
         Serial.println("Reproducao concluida.");
+        currentRepetition = 0;
       }
     }
     return;
@@ -764,14 +774,15 @@ void printHelp() {
   Serial.println("  m 180      - move para 180 graus (0 a 360)");
   Serial.println("  m          - pede a posicao no proximo envio");
   Serial.println("  l          - inicia o registro (ensinar); torque desligado");
-  Serial.println("  r          - reproduz uma vez com feedback");
-  Serial.println("  r loop     - reproduz continuamente ate receber x");
+  Serial.println("  r          - reproduz com o numero de repeticoes configurado");
+  Serial.println("  r 10       - reproduz 10 vezes; r loop = continuo ate receber x");
   Serial.println("  x          - para o registro ou a reproducao (servo segura a posicao)");
   Serial.println("  d          - imprime as amostras em CSV no Monitor Serial");
   Serial.println("  c          - apaga a trajetoria da RAM e da flash");
   Serial.println("  s          - salva a trajetoria atual na flash");
   Serial.println("  u          - importa CSV: envie tempo_ms,ticks_continuos e finalize com fim");
   Serial.println("  o          - desabilita o torque do servo");
+  Serial.println("  rep 5      - repeticoes padrao (0 = continuo)");
   Serial.println("  h          - mostra esta ajuda");
 }
 
@@ -784,10 +795,43 @@ bool stopActivity() {
   if (playing) {
     playing = false;
     movingToPlaybackStart = false;
+    currentRepetition = 0;
     stopped = true;
     Serial.println("Reproducao interrompida.");
   }
   return stopped;
+}
+
+// Lê "<palavra> <inteiro>"; devolve false se o argumento estiver ausente/inválido.
+bool parseIntegerArgument(const String &command, size_t wordLength, long &value) {
+  String argument = command.substring(wordLength);
+  argument.trim();
+  if (argument.length() == 0) return false;
+  char *end = nullptr;
+  value = strtol(argument.c_str(), &end, 10);
+  return end != argument.c_str() && *end == '\0';
+}
+
+bool commandIs(const String &command, const char *word) {
+  const size_t length = strlen(word);
+  return command.length() >= length && command.substring(0, length).equalsIgnoreCase(word) &&
+         (command.length() == length || command.charAt(length) == ' ');
+}
+
+// Comandos de palavra inteira (ajustes). Retorna true se tratou o comando.
+bool executeSettingCommand(const String &command) {
+  long value = 0;
+  if (commandIs(command, "rep")) {
+    if (!parseIntegerArgument(command, 3, value) || value < 0 || value > 999) {
+      Serial.println("Use rep 0 a 999 (0 = continuo).");
+      return true;
+    }
+    playbackRepetitions = static_cast<uint16_t>(value);
+    storage.putUShort("reps", playbackRepetitions);
+    Serial.printf("Repeticoes: %u.\n", playbackRepetitions);
+    return true;
+  }
+  return false;
 }
 
 void executeCommand(String command) {
@@ -815,6 +859,8 @@ void executeCommand(String command) {
     moveToDegrees(degrees);
     return;
   }
+
+  if (executeSettingCommand(command)) return;
 
   const char action = tolower(command.charAt(0));
   switch (action) {
@@ -872,13 +918,26 @@ void executeCommand(String command) {
     case 'r': {
       String argument = command.substring(1);
       argument.trim();
-      repeatPlayback = argument.equalsIgnoreCase("loop");
-      if (argument.length() != 0 && !repeatPlayback) {
-        Serial.println("Opcao de reproducao invalida. Use r ou r loop.");
+      long repetitions = playbackRepetitions;
+      if (argument.equalsIgnoreCase("loop")) {
+        repetitions = 0;
+      } else if (argument.length() != 0) {
+        char *end = nullptr;
+        repetitions = strtol(argument.c_str(), &end, 10);
+        if (end == argument.c_str() || *end != '\0' || repetitions < 0 || repetitions > 999) {
+          Serial.println("Opcao de reproducao invalida. Use r, r 10 ou r loop.");
+          break;
+        }
+      }
+      if (playing) {
+        Serial.println("Reproducao ja em andamento.");
         break;
       }
-      if (repeatPlayback) Serial.println("Repeticao continua ativada. Use x para parar.");
+      playbackRepetitions = static_cast<uint16_t>(repetitions);
+      currentRepetition = 1;
+      if (repetitions == 0) Serial.println("Repeticao continua ativada. Use x para parar.");
       startPlayback();
+      if (!playing) currentRepetition = 0;
       break;
     }
     case 'x':
@@ -944,6 +1003,7 @@ void setup() {
   Serial.setTimeout(100);
   servoBus.begin(SERVO_BAUD, SERIAL_8N1, SERVO_RX_PIN, SERVO_TX_PIN);
   storage.begin("ortese", false);
+  loadSettings();
   loadTrajectory();
 
   delay(300);
