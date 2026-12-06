@@ -2,21 +2,30 @@
 
 Firmware para ESP32 + FE-URT-2 + servo Feetech **STS3250**. Ele registra a trajetória medida pelo encoder e a reproduz depois, preservando os tempos entre os pontos.
 
-## Funcionamento
+## Interface para o profissional de saúde
 
-1. Selecione o armazenamento: `ram` (temporário) ou `flash` (persiste após desligar).
-2. Inicie a gravação com `r`. O firmware desliga o torque; mova o eixo manualmente pela amplitude e no tempo desejados.
-3. Encerre com `x`. No modo `flash`, a trajetória é salva automaticamente na memória NVS da ESP32.
-4. Execute `y` para reproduzir. A ESP32 comanda cada posição gravada no instante correspondente e calcula a velocidade de cada segmento.
+A interface principal é o app em [`app/`](app/README.md). Ele roda no celular
+Android ligado à órtese por cabo USB‑C (ou no computador) e organiza o uso em
+**Ensinar → Conferir → Executar**, com o tornozelo animado em tempo real, um
+gráfico do movimento, o progresso das repetições e um botão de **Emergência**.
+As opções de engenharia ficam na aba **Técnico**. A interface Python em
+`desktop/` continua disponível para depuração.
 
-Cada ponto contém:
+## Funcionamento (ensinar e reproduzir)
 
-- tempo desde o início da gravação (`ms`);
-- posição do encoder (`0–4095` ticks, aproximadamente `0–360°`).
+1. **Ensinar** (`l`): o firmware desliga o torque e grava a posição a cada 100 ms
+   (até 600 pontos = 60 s) enquanto o pé é movido manualmente.
+2. **Concluir** (`x`): a trajetória é **salva automaticamente na flash (NVS)** da
+   ESP32 e recarregada a cada inicialização.
+3. **Executar** (`r`): leva o pé ao ponto inicial e repete o movimento com o
+   número de repetições (`rep`) e a velocidade (`vel`, 10–100% da ensinada)
+   configurados. Esses ajustes também ficam na flash.
 
-O projeto suporta até 500 pontos: 50 segundos usando o intervalo padrão de 100 ms. Use `i 50` para maior resolução temporal (25 s máximos), ou `i 200` para 100 s.
+Cada ponto guarda o tempo desde o início da gravação (`ms`) e a posição contínua
+do encoder (ticks, 4096 por volta).
 
-> A reprodução não pode exceder a velocidade, torque, aceleração e limites mecânicos do STS3250. Se a trajetória gravada for rápida demais, o servo pode atrasar o alvo. Comece com movimentos lentos e sem carga.
+> A reprodução não pode exceder a velocidade, o torque, a aceleração e os limites
+> mecânicos do STS3250. Comece com movimentos lentos e sem carga.
 
 ## Ligações
 
@@ -44,15 +53,21 @@ pio device monitor --baud 115200
 | Comando | Ação |
 |---|---|
 | `p` | verifica se o servo responde |
-| `a` | mostra a posição atual do encoder |
-| `ram` | seleciona armazenamento temporário em RAM |
-| `flash` | seleciona armazenamento persistente na flash |
-| `r` | inicia gravação e desliga o torque |
-| `x` | encerra gravação ou cancela reprodução |
-| `y` | reproduz a trajetória atual |
-| `s` / `l` | salva / carrega manualmente a trajetória da flash |
-| `c` | apaga trajetória da RAM e da flash |
-| `i 100` | define o intervalo de amostragem entre 20 e 1000 ms |
+| `a` / `v` | mostra a posição atual / liga a posição ao vivo |
+| `m 180` | move para 180° (ângulo absoluto do servo) |
+| `l` | inicia a gravação (ensinar) com torque desligado |
+| `x` | encerra a gravação (e salva na flash) ou para a reprodução |
+| `r` / `r 10` / `r loop` | reproduz com as repetições configuradas / 10 vezes / contínuo |
+| `e` | **emergência**: para tudo e desliga o torque |
+| `vel 60` | velocidade da reprodução em % (10–100), salva na flash |
+| `rep 5` | repetições padrão (0 = contínuo), salva na flash |
+| `zero` | define a posição atual como neutra (0° do tornozelo) |
+| `inv 0` / `inv 1` | inverte o sentido exibido (dorsi/plantiflexão) |
+| `s` | salva manualmente a trajetória na flash |
+| `c` | apaga a trajetória da RAM e da flash |
+| `d` | imprime a trajetória em CSV |
+| `u` | importa CSV (`tempo_ms,ticks_continuos`, finalize com `fim`) |
+| `info` | resumo da trajetória e dos ajustes (`@I`) |
 | `o` | desliga o torque |
 | `h` | exibe ajuda |
 
