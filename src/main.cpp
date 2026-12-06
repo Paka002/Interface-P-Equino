@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 
 // ESP32 UART2 <-> conector UART (2,54 mm) da FE-URT-2.
 constexpr int SERVO_RX_PIN = 16;  // ESP32 RX <- TXD da FE-URT-2
@@ -55,6 +56,8 @@ bool uploadingSamples = false;
 // O bit 2 de Phase seleciona 0,0146 RPM (fino) em vez de 0,732 RPM.
 bool usesFineSpeedUnit = false;
 bool movingToPlaybackStart = false;
+bool trajectoryStored = false;
+Preferences storage;
 bool awaitingMoveTarget = false;
 uint32_t loggingStartedAt = 0;
 uint32_t lastLogAt = 0;
@@ -467,6 +470,77 @@ void updateLivePosition() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Persistência na flash (NVS).
+// ---------------------------------------------------------------------------
+struct StoredSample {
+  uint32_t timeMs;
+  int32_t continuousTicks;
+};
+
+bool saveTrajectory() {
+  static StoredSample buffer[MAX_SAMPLES];
+  for (size_t i = 0; i < sampleCount; ++i) {
+    buffer[i] = {samples[i].timeMs, samples[i].continuousTicks};
+  }
+  bool success = storage.putUInt("n", sampleCount) == sizeof(uint32_t);
+  if (sampleCount != 0) {
+    const size_t bytes = sampleCount * sizeof(StoredSample);
+    success = success && storage.putBytes("traj", buffer, bytes) == bytes;
+  } else {
+    storage.remove("traj");
+  }
+  trajectoryStored = success && sampleCount != 0;
+  if (success) {
+    Serial.printf("Trajetoria salva na flash (%u amostras).\n",
+                  static_cast<unsigned int>(sampleCount));
+  } else {
+    Serial.println("Falha ao salvar a trajetoria na flash.");
+  }
+  return success;
+}
+
+void loadTrajectory() {
+  static StoredSample buffer[MAX_SAMPLES];
+  const uint32_t count = storage.getUInt("n", 0);
+  sampleCount = 0;
+  trajectoryStored = false;
+  if (count == 0 || count > MAX_SAMPLES) return;
+
+  const size_t bytes = count * sizeof(StoredSample);
+  if (storage.getBytesLength("traj") != bytes || storage.getBytes("traj", buffer, bytes) != bytes) {
+    Serial.println("Trajetoria da flash invalida; ignorada.");
+    return;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    samples[i] = {buffer[i].timeMs, encodeSignedPosition(buffer[i].continuousTicks),
+                  buffer[i].continuousTicks};
+  }
+  sampleCount = count;
+  trajectoryStored = true;
+  Serial.printf("Trajetoria carregada da flash: %u amostras.\n",
+                static_cast<unsigned int>(sampleCount));
+}
+
+void clearTrajectory(bool fromFlash) {
+  sampleCount = 0;
+  previousRecordedTicks = 0;
+  recordedContinuousTicks = 0;
+  hasRecordedSample = false;
+  if (fromFlash) {
+    storage.remove("traj");
+    storage.putUInt("n", 0);
+    trajectoryStored = false;
+  }
+}
+
+void finishRecording(const char *reason) {
+  logging = false;
+  Serial.printf("%s: %u amostras.\n", reason, static_cast<unsigned int>(sampleCount));
+  // Duas amostras são o mínimo para haver movimento a reproduzir.
+  if (sampleCount >= 2) saveTrajectory();
+}
+
 void recordSample() {
   uint16_t ticks = 0;
   if (!readPresentPosition(ticks)) {
@@ -474,8 +548,7 @@ void recordSample() {
     return;
   }
   if (sampleCount >= MAX_SAMPLES) {
-    logging = false;
-    Serial.println("Buffer cheio; registro interrompido.");
+    finishRecording("Tempo maximo atingido; registro encerrado");
     return;
   }
 
@@ -653,6 +726,7 @@ void processUploadedSample(const String &line) {
     uploadingSamples = false;
     Serial.printf("Importacao concluida: %u amostras. Use r para reproduzir.\n",
                   static_cast<unsigned int>(sampleCount));
+    if (sampleCount >= 2) saveTrajectory();
     return;
   }
   if (sampleCount >= MAX_SAMPLES) {
@@ -682,22 +756,38 @@ void processUploadedSample(const String &line) {
 }
 
 void printHelp() {
-  Serial.println("\nTeste STS3250 + FE-URT-2 + ESP32");
+  Serial.println("\nOrtese STS3250 + FE-URT-2 + ESP32");
   Serial.println("Comandos:");
   Serial.println("  p          - verifica a comunicacao (PING)");
   Serial.println("  a          - le e mostra o angulo atual do encoder");
   Serial.println("  v          - liga/desliga a posicao ao vivo (atualiza a cada 100 ms)");
   Serial.println("  m 180      - move para 180 graus (0 a 360)");
   Serial.println("  m          - pede a posicao no proximo envio");
-  Serial.println("  l          - inicia o registro do feedback em RAM");
+  Serial.println("  l          - inicia o registro (ensinar); torque desligado");
   Serial.println("  r          - reproduz uma vez com feedback");
   Serial.println("  r loop     - reproduz continuamente ate receber x");
-  Serial.println("  x          - para o registro ou a reproducao");
+  Serial.println("  x          - para o registro ou a reproducao (servo segura a posicao)");
   Serial.println("  d          - imprime as amostras em CSV no Monitor Serial");
-  Serial.println("  c          - apaga as amostras armazenadas");
+  Serial.println("  c          - apaga a trajetoria da RAM e da flash");
+  Serial.println("  s          - salva a trajetoria atual na flash");
   Serial.println("  u          - importa CSV: envie tempo_ms,ticks_continuos e finalize com fim");
   Serial.println("  o          - desabilita o torque do servo");
   Serial.println("  h          - mostra esta ajuda");
+}
+
+bool stopActivity() {
+  bool stopped = false;
+  if (logging) {
+    finishRecording("Registro encerrado");
+    stopped = true;
+  }
+  if (playing) {
+    playing = false;
+    movingToPlaybackStart = false;
+    stopped = true;
+    Serial.println("Reproducao interrompida.");
+  }
+  return stopped;
 }
 
 void executeCommand(String command) {
@@ -773,10 +863,7 @@ void executeCommand(String command) {
         Serial.println("Registro nao iniciado: o sentido da rotacao nao pode ser preservado.");
         break;
       }
-      sampleCount = 0;
-      previousRecordedTicks = 0;
-      recordedContinuousTicks = 0;
-      hasRecordedSample = false;
+      clearTrajectory(false);
       loggingStartedAt = millis();
       lastLogAt = 0;
       logging = true;
@@ -794,39 +881,30 @@ void executeCommand(String command) {
       startPlayback();
       break;
     }
-    case 'x': {
-      bool stopped = false;
-      if (logging) {
-        logging = false;
-        stopped = true;
-        Serial.printf("Registro interrompido: %u amostras. Use r para reproduzir.\n",
-                      static_cast<unsigned int>(sampleCount));
-      }
-      if (playing) {
-        playing = false;
-        movingToPlaybackStart = false;
-        stopped = true;
-        Serial.println("Reproducao interrompida.");
-      }
-      if (!stopped) Serial.println("Nada em execucao.");
+    case 'x':
+      if (!stopActivity()) Serial.println("Nada em execucao.");
       break;
-    }
     case 'd':
       dumpSamplesAsCsv();
       break;
     case 'c':
-      sampleCount = 0;
-      previousRecordedTicks = 0;
-      recordedContinuousTicks = 0;
-      hasRecordedSample = false;
-      Serial.println("Amostras apagadas.");
+      if (logging || playing) {
+        Serial.println("Pare o registro ou a reproducao antes de apagar.");
+        break;
+      }
+      clearTrajectory(true);
+      Serial.println("Trajetoria apagada da RAM e da flash.");
+      break;
+    case 's':
+      if (sampleCount < 2) Serial.println("Nada para salvar.");
+      else saveTrajectory();
       break;
     case 'u':
       if (logging || playing) {
         Serial.println("Pare o registro ou a reproducao antes de importar.");
         break;
       }
-      sampleCount = 0;
+      clearTrajectory(false);
       uploadingSamples = true;
       Serial.println("Importacao iniciada. Envie tempo_ms,ticks_continuos; finalize com fim.");
       break;
@@ -865,6 +943,8 @@ void setup() {
   Serial.begin(115200);
   Serial.setTimeout(100);
   servoBus.begin(SERVO_BAUD, SERIAL_8N1, SERVO_RX_PIN, SERVO_TX_PIN);
+  storage.begin("ortese", false);
+  loadTrajectory();
 
   delay(300);
   printHelp();
