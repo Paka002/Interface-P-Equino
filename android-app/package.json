@@ -1,0 +1,18 @@
+{
+  "name": "ortese-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "App Android (Capacitor) da órtese; as telas vêm de ../app",
+  "scripts": {
+    "sync": "cap sync android",
+    "apk": "cap sync android && cd android && ./gradlew assembleDebug",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.1.0",
+    "@capacitor/core": "9.1.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.0"
+  }
+}
