@@ -1,5 +1,10 @@
 import { OrthosisDevice, MAX_RECORDING_MS, TICKS_PER_TURN } from "./protocol.js";
-import { WebSerialTransport, WebUsbCdcTransport, SimulatedTransport } from "./transport.js";
+import {
+  NativeSerialTransport,
+  WebSerialTransport,
+  WebUsbCdcTransport,
+  SimulatedTransport,
+} from "./transport.js";
 
 const device = new OrthosisDevice();
 const $ = (selector) => document.querySelector(selector);
@@ -65,6 +70,7 @@ function confirmDialog(title, text, okLabel = "Confirmar", tone = "primary") {
 // Conexão
 // ---------------------------------------------------------------------------
 function pickTransport() {
+  if (NativeSerialTransport.isSupported()) return new NativeSerialTransport();
   if (WebSerialTransport.isSupported()) return new WebSerialTransport();
   if (WebUsbCdcTransport.isSupported()) return new WebUsbCdcTransport();
   return null;
@@ -99,7 +105,9 @@ function setConnecting(connecting) {
 async function autoConnect() {
   if (device.connected) return;
   try {
-    if (WebSerialTransport.isSupported()) {
+    if (NativeSerialTransport.isSupported()) {
+      if (await NativeSerialTransport.hasAuthorizedDevice()) return connectWith(new NativeSerialTransport());
+    } else if (WebSerialTransport.isSupported()) {
       const ports = await navigator.serial.getPorts();
       if (ports.length === 1) return connectWith(new WebSerialTransport(ports[0]));
     } else if (WebUsbCdcTransport.isSupported()) {
@@ -111,7 +119,9 @@ async function autoConnect() {
   }
 }
 
-if (WebSerialTransport.isSupported()) {
+if (NativeSerialTransport.isSupported()) {
+  NativeSerialTransport.onAttached(() => setTimeout(autoConnect, 600));
+} else if (WebSerialTransport.isSupported()) {
   navigator.serial.addEventListener("connect", () => setTimeout(autoConnect, 600));
 } else if (WebUsbCdcTransport.isSupported()) {
   navigator.usb.addEventListener("connect", () => setTimeout(autoConnect, 600));
@@ -767,7 +777,8 @@ function bind() {
 }
 
 function checkSupport() {
-  const supported = WebSerialTransport.isSupported() || WebUsbCdcTransport.isSupported();
+  const supported =
+    NativeSerialTransport.isSupported() || WebSerialTransport.isSupported() || WebUsbCdcTransport.isSupported();
   $("#unsupported").hidden = supported;
   $("#connectBtn").hidden = !supported;
 }
@@ -778,6 +789,7 @@ renderSettings();
 updateMode();
 autoConnect();
 
-if ("serviceWorker" in navigator && location.protocol !== "file:") {
+// No app nativo os arquivos já estão no APK; o service worker só serve à versão web.
+if ("serviceWorker" in navigator && location.protocol !== "file:" && !NativeSerialTransport.isSupported()) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
