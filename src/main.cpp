@@ -345,6 +345,11 @@ bool moveToDegrees(float degrees) {
   return true;
 }
 
+uint16_t encodeSignedPosition(int32_t ticks) {
+  return ticks < 0 ? static_cast<uint16_t>(0x8000 | -ticks)
+                   : static_cast<uint16_t>(ticks);
+}
+
 int32_t decodeSignedPosition(uint16_t encodedTicks) {
   const int32_t magnitude = encodedTicks & 0x7FFF;
   return (encodedTicks & 0x8000) ? -magnitude : magnitude;
@@ -641,11 +646,6 @@ void updatePlayback() {
                 static_cast<unsigned int>(nextPlaybackSample), currentTargetTicks,
                 actualContinuousTicks, speed);
   ++nextPlaybackSample;
-}
-
-uint16_t encodeSignedPosition(int32_t ticks) {
-  return ticks < 0 ? static_cast<uint16_t>(0x8000 | -ticks)
-                   : static_cast<uint16_t>(ticks);
 }
 
 void processUploadedSample(const String &line) {
