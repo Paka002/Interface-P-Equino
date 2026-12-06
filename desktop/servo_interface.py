@@ -479,7 +479,8 @@ class ServoInterface(tk.Tk):
         self.add_log(clean_line, "RX")
 
     def parse_telemetry(self, line):
-        values = line.split(",")[1:]
+        # Firmware 2.x acrescenta campos ao final (repetição, velocidade...).
+        values = line.split(",")[1:][:len(TELEMETRY_FIELDS)]
         if len(values) != len(TELEMETRY_FIELDS):
             self.add_log("Telemetria inválida: esperado %d campos." % len(TELEMETRY_FIELDS), "ERRO")
             return
