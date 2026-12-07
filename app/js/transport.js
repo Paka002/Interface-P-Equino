@@ -224,10 +224,25 @@ export class WebUsbCdcTransport {
 // ---------------------------------------------------------------------------
 // App Android (Capacitor): USB OTG nativo via plugin UsbSerial (Java).
 // ---------------------------------------------------------------------------
+// O app não carrega @capacitor/core (não há bundler), então `registerPlugin`
+// não existe: fala direto com a ponte nativa que o Android injeta.
+let usbSerialPlugin = null;
+
 function nativeUsbSerial() {
   const capacitor = window.Capacitor;
-  if (!capacitor || !capacitor.isNativePlatform || !capacitor.isNativePlatform()) return null;
-  return capacitor.registerPlugin("UsbSerial");
+  if (!capacitor || typeof capacitor.isNativePlatform !== "function" || !capacitor.isNativePlatform()) return null;
+  if (typeof capacitor.nativePromise !== "function" || typeof capacitor.addListener !== "function") return null;
+  if (!usbSerialPlugin) {
+    const call = (method) => (options = {}) => capacitor.nativePromise("UsbSerial", method, options);
+    usbSerialPlugin = {
+      list: call("list"),
+      open: call("open"),
+      write: call("write"),
+      close: call("close"),
+      addListener: async (eventName, callback) => capacitor.addListener("UsbSerial", eventName, callback),
+    };
+  }
+  return usbSerialPlugin;
 }
 
 export class NativeSerialTransport {
