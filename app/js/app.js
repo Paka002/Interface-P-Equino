@@ -1,3 +1,19 @@
+/**
+ * @file app.js
+ * @brief Tela do app: liga os botões, a órtese e o retorno visual.
+ *
+ * Organiza o uso em três passos para o profissional de saúde:
+ * 1. **Ensinar**: o motor fica solto e o profissional move o pé do paciente;
+ *    o app mostra o pé ao vivo e desenha o movimento.
+ * 2. **Revisar**: amplitude, duração e gráfico do movimento salvo na órtese.
+ * 3. **Executar**: repetições e velocidade, com progresso e botão de parada.
+ *
+ * A aba **Técnico** reúne calibração, telemetria do servo, console serial e
+ * importação/exportação em CSV.
+ *
+ * O estado da tela vem sempre da telemetria da órtese (deriveMode()); a
+ * comunicação fica em OrthosisDevice e nos transportes de transport.js.
+ */
 import { OrthosisDevice, MAX_RECORDING_MS, TICKS_PER_TURN } from "./protocol.js";
 import {
   NativeSerialTransport,
@@ -6,10 +22,30 @@ import {
   SimulatedTransport,
 } from "./transport.js";
 
+/** Órtese conectada (ou o simulador do modo demonstração). */
 const device = new OrthosisDevice();
+/**
+ * @brief Atalho para `document.querySelector`.
+ * @param selector Seletor CSS.
+ * @return Primeiro elemento encontrado, ou `null`.
+ */
 const $ = (selector) => document.querySelector(selector);
+/**
+ * @brief Atalho para `document.querySelectorAll`, devolvendo uma lista.
+ * @param selector Seletor CSS.
+ * @return Lista (Array) com os elementos encontrados.
+ */
 const $$ = (selector) => Array.from(document.querySelectorAll(selector));
 
+/**
+ * @brief Estado da tela que não vem da órtese.
+ *
+ * - `mode`: modo atual (veja deriveMode());
+ * - `liveRecording`, `livePlayback`: pontos `{t, angle}` desenhados ao vivo;
+ * - `repetitions`, `speed`: ajustes escolhidos na tela;
+ * - `settingsDirty`: ajustes ainda não enviados à órtese;
+ * - `consoleShowTelemetry`: mostrar as linhas `@T` no console técnico.
+ */
 const ui = {
   mode: "offline", // offline | idle | teaching | positioning | running | nomotor | silent
   liveRecording: [], // {t, angle}
@@ -24,16 +60,37 @@ const ui = {
 // ---------------------------------------------------------------------------
 // Utilidades de formatação
 // ---------------------------------------------------------------------------
+/**
+ * @brief Formata um ângulo com sinal e vírgula decimal (ex.: `+12°`).
+ * @param value Ângulo em graus.
+ * @param digits Casas decimais.
+ * @return Texto formatado.
+ */
 const fmtAngle = (value, digits = 0) => {
   const rounded = Number(value.toFixed(digits));
   const sign = rounded > 0 ? "+" : rounded < 0 ? "−" : "";
   return `${sign}${Math.abs(rounded).toFixed(digits).replace(".", ",")}°`;
 };
+/**
+ * @brief Formata uma duração em segundos com uma casa (ex.: `3,4 s`).
+ * @param ms Duração em ms.
+ * @return Texto formatado.
+ */
 const fmtSeconds = (ms) => `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
+/**
+ * @brief Formata uma duração como relógio (ex.: `1:05`).
+ * @param ms Duração em ms.
+ * @return Texto formatado.
+ */
 const fmtClock = (ms) => {
   const total = Math.max(0, Math.round(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 };
+/**
+ * @brief Formata uma duração por extenso (ex.: `2 min 10 s`).
+ * @param ms Duração em ms.
+ * @return Texto formatado.
+ */
 const fmtDuration = (ms) => {
   const total = Math.round(ms / 1000);
   if (total < 60) return `${total} s`;
@@ -41,9 +98,20 @@ const fmtDuration = (ms) => {
   const seconds = total % 60;
   return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`;
 };
+/**
+ * @brief Nome clínico da posição do tornozelo.
+ * @param angle Ângulo em graus (positivo = dorsiflexão).
+ * @return `posição neutra`, `dorsiflexão` ou `plantiflexão`.
+ */
 const angleName = (angle) =>
   Math.abs(angle) < 1 ? "posição neutra" : angle > 0 ? "dorsiflexão" : "plantiflexão";
 
+/**
+ * @brief Mostra um aviso temporário no rodapé da tela.
+ * @param message Texto do aviso.
+ * @param tone Estilo: `info`, `success`, `warning` ou `error`.
+ * @param timeout Tempo na tela, em ms.
+ */
 function toast(message, tone = "info", timeout = 3500) {
   const element = document.createElement("div");
   element.className = `toast toast-${tone}`;
@@ -53,6 +121,14 @@ function toast(message, tone = "info", timeout = 3500) {
   setTimeout(() => element.remove(), timeout + 400);
 }
 
+/**
+ * @brief Pede confirmação ao usuário numa janela modal.
+ * @param title Título da janela.
+ * @param text Pergunta.
+ * @param okLabel Texto do botão de confirmar.
+ * @param tone Estilo do botão de confirmar (`primary`, `danger`...).
+ * @return Promise com `true` se o usuário confirmou.
+ */
 function confirmDialog(title, text, okLabel = "Confirmar", tone = "primary") {
   const dialog = $("#confirmDialog");
   $("#confirmTitle").textContent = title;
@@ -69,6 +145,12 @@ function confirmDialog(title, text, okLabel = "Confirmar", tone = "primary") {
 // ---------------------------------------------------------------------------
 // Conexão
 // ---------------------------------------------------------------------------
+/**
+ * @brief Escolhe o melhor meio de conexão disponível.
+ *
+ * Ordem: app Android, Web Serial, WebUSB.
+ * @return Transporte novo, ou `null` se o navegador não acessa USB.
+ */
 function pickTransport() {
   if (NativeSerialTransport.isSupported()) return new NativeSerialTransport();
   if (WebSerialTransport.isSupported()) return new WebSerialTransport();
@@ -76,6 +158,10 @@ function pickTransport() {
   return null;
 }
 
+/**
+ * @brief Conecta à órtese pelo transporte dado, avisando o usuário em caso de erro.
+ * @param transport Transporte ainda fechado.
+ */
 async function connectWith(transport) {
   try {
     setConnecting(true);
@@ -87,6 +173,7 @@ async function connectWith(transport) {
   }
 }
 
+/** Ação do botão Conectar: escolhe o transporte e conecta. */
 async function connect() {
   const transport = pickTransport();
   if (!transport) {
@@ -96,12 +183,21 @@ async function connect() {
   await connectWith(transport);
 }
 
+/**
+ * @brief Mostra ou esconde o estado "Conectando…" no botão Conectar.
+ * @param connecting `true` enquanto a conexão está em andamento.
+ */
 function setConnecting(connecting) {
   $("#connectBtn").disabled = connecting;
   $("#connectBtn .label").textContent = connecting ? "Conectando…" : "Conectar órtese";
 }
 
-// Reconecta sozinho a uma placa já autorizada (inclusive ao plugar o cabo).
+/**
+ * @brief Reconecta sozinho a uma placa já autorizada.
+ *
+ * Chamada ao abrir o app e quando o cabo é plugado. Sem autorização prévia,
+ * não faz nada: o usuário toca em Conectar.
+ */
 async function autoConnect() {
   if (device.connected) return;
   try {
@@ -146,6 +242,17 @@ device.addEventListener("connection", ({ detail }) => {
 // ---------------------------------------------------------------------------
 // Estado principal derivado da telemetria
 // ---------------------------------------------------------------------------
+/**
+ * @brief Calcula o modo da tela a partir da conexão e da telemetria.
+ * @return Um destes modos:
+ *  - `offline`: sem conexão;
+ *  - `idle`: pronto para ensinar ou executar;
+ *  - `teaching`: gravando (motor solto);
+ *  - `positioning`: indo ao início do movimento;
+ *  - `running`: reproduzindo o movimento;
+ *  - `nomotor`: placa conectada, servo sem resposta;
+ *  - `silent`: placa sem enviar telemetria há mais de 3 s.
+ */
 function deriveMode() {
   if (!device.connected) return "offline";
   const t = device.telemetry;
@@ -157,6 +264,7 @@ function deriveMode() {
   return "idle";
 }
 
+/** Título, texto e cor da faixa de status para cada modo de deriveMode(). */
 const STATUS = {
   offline: ["Órtese desconectada", "Conecte o cabo USB‑C para começar.", "neutral"],
   idle: ["Pronto", "Ensine um movimento ou execute o movimento salvo.", "ok"],
@@ -167,6 +275,7 @@ const STATUS = {
   silent: ["Placa sem resposta", "A órtese parou de enviar dados. Verifique o cabo.", "error"],
 };
 
+/** Atualiza o modo e tudo que depende dele: faixa de status, passos, botões e gráfico. */
 function updateMode() {
   const previous = ui.mode;
   ui.mode = deriveMode();
@@ -336,15 +445,29 @@ device.addEventListener("event", ({ detail }) => {
 // ---------------------------------------------------------------------------
 // Pé / tornozelo (SVG)
 // ---------------------------------------------------------------------------
+/** Centro do tornozelo no desenho SVG do pé (coordenadas do SVG). */
 const PIVOT = { x: 110, y: 132 };
+/** Ângulo máximo, em graus, desenhado no SVG (o valor real aparece no texto). */
 const VISUAL_LIMIT = 60;
 
+/**
+ * @brief Gira o desenho do pé até o ângulo dado.
+ * @param selector Seletor do grupo SVG do pé (atual ou alvo).
+ * @param angle Ângulo em graus (positivo = dorsiflexão, ponta do pé para cima).
+ */
 function setFoot(selector, angle) {
   const clamped = Math.max(-VISUAL_LIMIT, Math.min(VISUAL_LIMIT, angle));
   // Dorsiflexão (+) levanta a ponta do pé: rotação anti-horária na tela.
   $(selector).setAttribute("transform", `rotate(${-clamped} ${PIVOT.x} ${PIVOT.y})`);
 }
 
+/**
+ * @brief Caminho SVG de um arco em torno do tornozelo.
+ * @param fromAngle Ângulo inicial, em graus.
+ * @param toAngle Ângulo final, em graus.
+ * @param radius Raio do arco, em unidades do SVG.
+ * @return Atributo `d` do caminho.
+ */
 function arcPath(fromAngle, toAngle, radius) {
   const point = (a) => {
     const rad = (-a * Math.PI) / 180;
@@ -356,6 +479,11 @@ function arcPath(fromAngle, toAngle, radius) {
   return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${radius} ${radius} 0 ${large} 0 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
+/**
+ * @brief Desenha a faixa de amplitude do movimento ensinado em volta do pé.
+ * @param minAngle Menor ângulo, em graus; `null` apaga a faixa.
+ * @param maxAngle Maior ângulo, em graus.
+ */
 function renderRangeArc(minAngle, maxAngle) {
   const arc = $("#rangeArc");
   if (minAngle === null) {
@@ -381,11 +509,16 @@ function renderRangeArc(minAngle, maxAngle) {
 // ---------------------------------------------------------------------------
 // Passo 2 — revisão do movimento + gráfico
 // ---------------------------------------------------------------------------
+/**
+ * @brief Trajetória salva convertida em ângulos.
+ * @return Lista `[{t, angle}]`, com tempo em ms e ângulo em graus.
+ */
 function trajectoryAngles() {
   const angles = device.anglesOf(device.trajectory.map((s) => s.ticks));
   return device.trajectory.map((s, i) => ({ t: s.t, angle: angles[i] }));
 }
 
+/** Atualiza o passo Revisar: números do movimento, faixa de amplitude e gráfico. */
 function renderReview() {
   const points = trajectoryAngles();
   const has = points.length >= 2;
@@ -411,7 +544,9 @@ function renderReview() {
   scheduleChart();
 }
 
+/** Há um redesenho do gráfico agendado para o próximo quadro. */
 let chartPending = false;
+/** Agenda um redesenho do gráfico (no máximo um por quadro de animação). */
 function scheduleChart() {
   if (chartPending) return;
   chartPending = true;
@@ -421,6 +556,12 @@ function scheduleChart() {
   });
 }
 
+/**
+ * @brief Desenha o gráfico ângulo × tempo no canvas.
+ *
+ * Mostra o movimento salvo e, por cima, os pontos ao vivo da gravação ou da
+ * reprodução em andamento.
+ */
 function drawChart() {
   const canvas = $("#chart");
   if (canvas.offsetParent === null) return;
@@ -502,6 +643,11 @@ function drawChart() {
   }
 }
 
+/**
+ * @brief Passo "redondo" (1, 2 ou 5 × 10ⁿ) para as marcas de um eixo.
+ * @param span Extensão do eixo.
+ * @return Distância entre marcas, para cerca de 5 divisões.
+ */
 function niceStep(span) {
   const raw = span / 5;
   const magnitude = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1e-6))));
@@ -514,8 +660,10 @@ window.addEventListener("resize", scheduleChart);
 // ---------------------------------------------------------------------------
 // Passo 3 — execução
 // ---------------------------------------------------------------------------
+/** Atalhos de repetições na tela; 0 significa contínuo até parar. */
 const REPETITION_PRESETS = [1, 5, 10, 20, 0];
 
+/** Mostra os ajustes de repetições e velocidade escolhidos. */
 function renderSettings() {
   $("#repValue").textContent = ui.repetitions === 0 ? "∞" : String(ui.repetitions);
   $("#repCaption").textContent = ui.repetitions === 0 ? "contínuo até parar" : ui.repetitions === 1 ? "repetição" : "repetições";
@@ -532,6 +680,7 @@ function renderSettings() {
   renderEstimate();
 }
 
+/** Mostra o tempo estimado da sessão (ou de cada ciclo, no modo contínuo). */
 function renderEstimate() {
   const duration = device.trajectoryDurationMs;
   if (!duration) {
@@ -545,7 +694,15 @@ function renderEstimate() {
       : `Tempo estimado: ${fmtDuration(cycle * ui.repetitions)}`;
 }
 
+/** Temporizador que agrupa mudanças rápidas de ajustes antes de enviar. */
 let settingsTimer = null;
+/**
+ * @brief Altera repetições e/ou velocidade e envia à órtese.
+ *
+ * O envio (`vel` e `rep`) espera 400 ms sem novas mudanças, para não mandar
+ * um comando a cada passo do controle deslizante.
+ * @param patch Objeto com `repetitions` e/ou `speed`.
+ */
 function changeSettings(patch) {
   Object.assign(ui, patch);
   ui.settingsDirty = true;
@@ -558,6 +715,10 @@ function changeSettings(patch) {
   }, 400);
 }
 
+/**
+ * @brief Atualiza o progresso da execução: repetição atual, barras e tempo restante.
+ * @param t Telemetria mais recente.
+ */
 function renderRunProgress(t) {
   const total = t.repetitions;
   const current = Math.max(1, t.repetition);
@@ -581,6 +742,10 @@ function renderRunProgress(t) {
 // ---------------------------------------------------------------------------
 // Aba técnica
 // ---------------------------------------------------------------------------
+/**
+ * @brief Preenche a tabela de telemetria da aba Técnico.
+ * @param t Telemetria mais recente.
+ */
 function renderTechTelemetry(t) {
   const degrees = (ticks) => ((ticks * 360) / TICKS_PER_TURN).toFixed(1);
   const values = {
@@ -601,7 +766,13 @@ function renderTechTelemetry(t) {
   }
 }
 
+/** Últimas 400 linhas do console técnico (`{text, kind}`). */
 const consoleLines = [];
+/**
+ * @brief Acrescenta uma linha ao console técnico.
+ * @param text Texto da linha.
+ * @param kind Tipo da linha (`rx`, `tx`, `event`, `debug`, `telemetry`, `error`...).
+ */
 function appendConsole(text, kind) {
   if (kind === "telemetry" && !ui.consoleShowTelemetry) return;
   const stamp = new Date().toLocaleTimeString("pt-BR");
@@ -609,7 +780,9 @@ function appendConsole(text, kind) {
   if (consoleLines.length > 400) consoleLines.shift();
   scheduleConsole();
 }
+/** Há um redesenho do console agendado para o próximo quadro. */
 let consolePending = false;
+/** Agenda o redesenho do console, só quando a aba Técnico está aberta. */
 function scheduleConsole() {
   if (consolePending || $("#tab-tech").hidden) return;
   consolePending = true;
@@ -631,6 +804,10 @@ function scheduleConsole() {
 device.addEventListener("log", ({ detail }) => appendConsole(detail.text, detail.kind));
 device.addEventListener("sent", ({ detail }) => appendConsole("> " + detail, "tx"));
 
+/**
+ * @brief Baixa o movimento salvo como CSV (`tempo_ms,ticks_continuos,angulo_graus`).
+ * @note Ainda não funciona dentro do app Android.
+ */
 function exportCsv() {
   if (device.trajectory.length < 2) return toast("Não há movimento para exportar.", "warning");
   const rows = ["tempo_ms,ticks_continuos,angulo_graus"];
@@ -644,6 +821,12 @@ function exportCsv() {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+/**
+ * @brief Lê um CSV e, após confirmação, grava o movimento na órtese.
+ *
+ * Precisa das colunas `tempo_ms` e `ticks_continuos` e de 2 a 600 pontos.
+ * @param file Arquivo escolhido pelo usuário.
+ */
 async function importCsv(file) {
   const text = await file.text();
   const [header, ...lines] = text.trim().split(/\r?\n/);
@@ -668,6 +851,7 @@ async function importCsv(file) {
 // ---------------------------------------------------------------------------
 // Ligações dos botões
 // ---------------------------------------------------------------------------
+/** Liga os botões e controles da tela às ações. */
 function bind() {
   $("#connectBtn").addEventListener("click", connect);
   $("#demoBtn").addEventListener("click", () => connectWith(new SimulatedTransport()));
@@ -776,6 +960,7 @@ function bind() {
   });
 }
 
+/** Esconde o botão Conectar e mostra um aviso se o navegador não acessa USB. */
 function checkSupport() {
   const supported =
     NativeSerialTransport.isSupported() || WebSerialTransport.isSupported() || WebUsbCdcTransport.isSupported();
