@@ -58,8 +58,26 @@ WARN_NO_PARAMDOC       = YES
 
 # Saída
 GENERATE_HTML          = YES
-HTML_COLORSTYLE        = LIGHT
 GENERATE_TREEVIEW      = YES
+PROJECT_LOGO           = app/icons/icon.svg
+# Índice automático das páginas Markdown (o md_filter troca o "Sumário" por [TOC]).
+TOC_INCLUDE_HEADINGS   = 3
+
+# Tema doxygen-awesome-css (submódulo em tools/doxygen/doxygen-awesome-css):
+# visual moderno, modo escuro, botão de copiar código e índice interativo.
+# Depois de clonar o repositório: git submodule update --init
+HTML_HEADER            = tools/doxygen/header.html
+HTML_COLORSTYLE        = LIGHT
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
+HTML_EXTRA_STYLESHEET  = tools/doxygen/doxygen-awesome-css/doxygen-awesome.css \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-sidebar-only.css \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-sidebar-only-darkmode-toggle.css \
+                         tools/doxygen/theme.css
+HTML_EXTRA_FILES       = tools/doxygen/doxygen-awesome-css/doxygen-awesome-darkmode-toggle.js \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-fragment-copy-button.js \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-paragraph-link.js \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-interactive-toc.js
 GENERATE_LATEX         = NO
 
 # Diagramas de classes e de dependências (requer Graphviz: pacote graphviz).
