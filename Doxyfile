@@ -1,0 +1,49 @@
+# Configuração do Doxygen para o firmware da órtese.
+# Gerar:  doxygen            (resultado em docs/doxygen/html/index.html)
+# Opções não listadas aqui usam o padrão do Doxygen.
+
+PROJECT_NAME           = "Órtese Ativa — Firmware"
+PROJECT_BRIEF          = "ESP32-S3 + servo STS3250: ensinar e reproduzir movimentos do tornozelo"
+PROJECT_NUMBER         = 2.0.0
+OUTPUT_DIRECTORY       = docs/doxygen
+OUTPUT_LANGUAGE        = Brazilian
+INPUT_ENCODING         = UTF-8
+
+# Fontes do firmware e o README como página inicial.
+INPUT                  = README.md include src
+FILE_PATTERNS          = *.h *.cpp *.md
+RECURSIVE              = YES
+USE_MDFILE_AS_MAINPAGE = README.md
+MARKDOWN_SUPPORT       = YES
+
+# Extração
+EXTRACT_ALL            = NO
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = NO
+JAVADOC_AUTOBRIEF      = YES
+SORT_MEMBER_DOCS       = NO
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+
+# Avisos: ajudam a manter a documentação completa.
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+
+# Saída
+GENERATE_HTML          = YES
+HTML_COLORSTYLE        = LIGHT
+GENERATE_TREEVIEW      = YES
+GENERATE_LATEX         = NO
+
+# Diagramas de classes e de dependências (requer Graphviz: pacote graphviz).
+HAVE_DOT               = YES
+CLASS_GRAPH            = YES
+COLLABORATION_GRAPH    = YES
+INCLUDE_GRAPH          = YES
+DOT_IMAGE_FORMAT       = svg
