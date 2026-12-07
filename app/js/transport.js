@@ -1,27 +1,53 @@
-// Transportes de linha de texto entre o app e a ESP32.
-//
-// Todos expõem a mesma interface, para que a interface não dependa de como a
-// órtese está ligada (e para que um app nativo possa trocar só esta camada):
-//   await t.open()           -> conecta (pode pedir permissão ao usuário)
-//   await t.write(text)      -> envia uma linha (o "\n" é acrescentado aqui)
-//   await t.close()
-//   t.onLine = (line) => {}  -> cada linha recebida, sem "\r\n"
-//   t.onClose = (reason) => {}
-//   t.label                  -> nome curto para exibir
+/**
+ * @file transport.js
+ * @brief Transportes de linha de texto entre o app e a ESP32.
+ *
+ * Todos os transportes têm a mesma interface, para que o app não dependa de
+ * como a órtese está ligada:
+ *
+ * | Membro | Função |
+ * |---|---|
+ * | `await t.open()` | conecta (pode pedir permissão ao usuário) |
+ * | `await t.write(text)` | envia uma linha (o `\n` é acrescentado aqui) |
+ * | `await t.close()` | desconecta |
+ * | `t.onLine = (line) => {}` | recebe cada linha, sem `\r\n` |
+ * | `t.onClose = (reason) => {}` | avisa que a conexão terminou e por quê |
+ * | `t.label` | nome curto para exibir |
+ *
+ * Implementações: WebSerialTransport (navegador com Web Serial),
+ * WebUsbCdcTransport (navegador com WebUSB), NativeSerialTransport (app
+ * Android) e SimulatedTransport (modo demonstração).
+ */
 
-// VID da Espressif (USB nativo do ESP32-S3) e de conversores USB-UART comuns.
+/** Fabricantes USB aceitos: Espressif (USB nativo do ESP32-S3), CP210x e CH340/CH343. */
 const USB_FILTERS = [
   { usbVendorId: 0x303a },
   { usbVendorId: 0x10c4 }, // CP210x
   { usbVendorId: 0x1a86 }, // CH340/CH343
 ];
+/** Velocidade da porta serial, igual à do firmware. */
 const BAUD_RATE = 115200;
 
+/**
+ * @brief Junta os pedaços recebidos pela USB e entrega linhas completas.
+ *
+ * Remove `\r` e a sequência de apagar linha (`ESC[2K`) que o firmware usa ao
+ * reescrever a posição ao vivo. Descarta o buffer se passar de 4096
+ * caracteres sem quebra de linha.
+ */
 class LineSplitter {
+  /**
+   * @brief Cria o separador.
+   * @param onLine Função chamada com cada linha completa (não vazia).
+   */
   constructor(onLine) {
     this.buffer = "";
     this.onLine = onLine;
   }
+  /**
+   * @brief Acrescenta texto recebido e entrega as linhas que ficaram completas.
+   * @param text Pedaço de texto já decodificado.
+   */
   push(text) {
     this.buffer += text;
     let index;
@@ -35,14 +61,21 @@ class LineSplitter {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Web Serial: Chrome/Edge no computador e Chrome no Android (versões recentes).
-// ---------------------------------------------------------------------------
+/**
+ * @brief Conexão USB pela Web Serial API.
+ *
+ * Funciona no Chrome e no Edge do computador e no Chrome recente do Android.
+ */
 export class WebSerialTransport {
+  /** @return `true` se o navegador oferece Web Serial. */
   static isSupported() {
     return "serial" in navigator;
   }
 
+  /**
+   * @brief Cria o transporte.
+   * @param port Porta já autorizada; se `null`, open() pede ao usuário que escolha.
+   */
   constructor(port = null) {
     this.port = port;
     this.label = "USB (Web Serial)";
@@ -52,6 +85,12 @@ export class WebSerialTransport {
     this.closing = false;
   }
 
+  /**
+   * @brief Abre a porta a 115200 baud e começa a ler.
+   *
+   * Mantém DTR e RTS desligados para não reiniciar a placa ao conectar.
+   * @throws DOMException `NotFoundError` se o usuário cancelar a escolha da porta.
+   */
   async open() {
     if (!this.port) {
       this.port = await navigator.serial.requestPort({ filters: USB_FILTERS });
@@ -67,6 +106,9 @@ export class WebSerialTransport {
     this._readLoop();
   }
 
+  /**
+   * @brief Lê a porta até ela fechar e chama `onClose` se a conexão cair.
+   */
   async _readLoop() {
     const splitter = new LineSplitter((line) => this.onLine(line));
     const decoder = new TextDecoder();
@@ -96,6 +138,10 @@ export class WebSerialTransport {
     }
   }
 
+  /**
+   * @brief Envia uma linha.
+   * @param text Comando; quebras de linha no final são trocadas por um `\n`.
+   */
   async write(text) {
     const writer = this.port.writable.getWriter();
     try {
@@ -105,6 +151,7 @@ export class WebSerialTransport {
     }
   }
 
+  /** Fecha a porta e chama `onClose`. */
   async close() {
     this.closing = true;
     try {
@@ -115,14 +162,23 @@ export class WebSerialTransport {
   }
 }
 
-// ---------------------------------------------------------------------------
-// WebUSB (CDC-ACM): alternativa para Chrome Android sem Web Serial.
-// ---------------------------------------------------------------------------
+/**
+ * @brief Conexão USB pela WebUSB, falando CDC-ACM diretamente.
+ *
+ * Alternativa para navegadores Android sem Web Serial. Configura a porta com
+ * `SET_LINE_CODING` (115200 8N1) e `SET_CONTROL_LINE_STATE` (DTR e RTS
+ * desligados, sem reset).
+ */
 export class WebUsbCdcTransport {
+  /** @return `true` se o navegador oferece WebUSB. */
   static isSupported() {
     return "usb" in navigator;
   }
 
+  /**
+   * @brief Cria o transporte.
+   * @param device Dispositivo já autorizado; se `null`, open() pede ao usuário que escolha.
+   */
   constructor(device = null) {
     this.device = device;
     this.label = "USB (WebUSB)";
@@ -131,6 +187,10 @@ export class WebUsbCdcTransport {
     this.closing = false;
   }
 
+  /**
+   * @brief Abre o dispositivo, assume as interfaces CDC e começa a ler.
+   * @throws Error se o dispositivo não tiver interface serial CDC.
+   */
   async open() {
     if (!this.device) {
       this.device = await navigator.usb.requestDevice({
@@ -186,6 +246,7 @@ export class WebUsbCdcTransport {
     this._readLoop();
   }
 
+  /** @brief Lê o endpoint de entrada até a conexão terminar. */
   async _readLoop() {
     const splitter = new LineSplitter((line) => this.onLine(line));
     const decoder = new TextDecoder();
@@ -205,11 +266,16 @@ export class WebUsbCdcTransport {
     }
   }
 
+  /**
+   * @brief Envia uma linha.
+   * @param text Comando; quebras de linha no final são trocadas por um `\n`.
+   */
   async write(text) {
     const data = new TextEncoder().encode(text.replace(/[\r\n]+$/, "") + "\n");
     await this.device.transferOut(this.outEndpoint.endpointNumber, data);
   }
 
+  /** Fecha o dispositivo e chama `onClose`, se ainda estava aberto. */
   async close() {
     const wasOpen = !this.closing;
     this.closing = true;
@@ -221,15 +287,145 @@ export class WebUsbCdcTransport {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Simulador: imita o protocolo do firmware para demonstração e testes.
-// Na "gravação", simula o profissional movendo o pé com um ciclo suave.
-// ---------------------------------------------------------------------------
+/** Acesso ao plugin nativo, criado uma vez por nativeUsbSerial(). */
+let usbSerialPlugin = null;
+
+/**
+ * @brief Acesso ao plugin Java `UsbSerial` do app Android.
+ *
+ * O app não carrega o `@capacitor/core` (não há bundler), então
+ * `Capacitor.registerPlugin` não existe. As chamadas vão direto à ponte
+ * nativa que o Android injeta (`nativePromise` e `addListener`).
+ * @return Objeto com `list`, `open`, `write`, `close` e `addListener`, ou
+ *         `null` fora do app Android.
+ */
+function nativeUsbSerial() {
+  const capacitor = window.Capacitor;
+  if (!capacitor || typeof capacitor.isNativePlatform !== "function" || !capacitor.isNativePlatform()) return null;
+  if (typeof capacitor.nativePromise !== "function" || typeof capacitor.addListener !== "function") return null;
+  if (!usbSerialPlugin) {
+    const call = (method) => (options = {}) => capacitor.nativePromise("UsbSerial", method, options);
+    usbSerialPlugin = {
+      list: call("list"),
+      open: call("open"),
+      write: call("write"),
+      close: call("close"),
+      addListener: async (eventName, callback) => capacitor.addListener("UsbSerial", eventName, callback),
+    };
+  }
+  return usbSerialPlugin;
+}
+
+/**
+ * @brief Conexão USB OTG pelo plugin nativo do app Android (UsbSerialPlugin).
+ *
+ * É a forma mais confiável no celular: não depende do navegador e o app
+ * conecta sozinho quando a órtese é plugada.
+ */
+export class NativeSerialTransport {
+  /** @return `true` dentro do app Android. */
+  static isSupported() {
+    return nativeUsbSerial() !== null;
+  }
+
+  /**
+   * @brief Avisa quando a órtese é plugada com o app aberto.
+   * @param callback Função chamada a cada conexão do cabo.
+   */
+  static onAttached(callback) {
+    const plugin = nativeUsbSerial();
+    if (plugin) plugin.addListener("attached", callback);
+  }
+
+  /** @return Promise com `true` se há uma placa plugada com permissão de acesso. */
+  static async hasAuthorizedDevice() {
+    const plugin = nativeUsbSerial();
+    if (!plugin) return false;
+    const { devices } = await plugin.list();
+    return devices.some((device) => device.hasPermission);
+  }
+
+  /** Cria o transporte, ainda fechado. */
+  constructor() {
+    this.plugin = nativeUsbSerial();
+    this.label = "USB (app Android)";
+    this.onLine = () => {};
+    this.onClose = () => {};
+    this.listeners = [];
+    this.closed = false;
+  }
+
+  /**
+   * @brief Abre a primeira placa USB serial, pedindo permissão se preciso.
+   * @throws Error com `name` igual a `NotFoundError` se o usuário negar a
+   *         permissão (mesmo erro do Web Serial ao cancelar).
+   */
+  async open() {
+    const splitter = new LineSplitter((line) => this.onLine(line));
+    this.listeners.push(await this.plugin.addListener("data", (event) => splitter.push(event.data)));
+    this.listeners.push(
+      await this.plugin.addListener("detached", () => this._finish("Cabo desconectado.")),
+    );
+    try {
+      await this.plugin.open({});
+    } catch (error) {
+      await this._removeListeners();
+      // Mantém o mesmo nome de erro do Web Serial quando não há placa.
+      const wrapped = new Error(error.message || String(error));
+      if (error.code === "PERMISSION_DENIED") wrapped.name = "NotFoundError";
+      throw wrapped;
+    }
+    this.closed = false;
+  }
+
+  /**
+   * @brief Envia uma linha.
+   * @param text Comando; quebras de linha no final são trocadas por um `\n`.
+   */
+  async write(text) {
+    await this.plugin.write({ data: text.replace(/[\r\n]+$/, "") + "\n" });
+  }
+
+  /** Fecha a porta e chama `onClose`. */
+  async close() {
+    try {
+      await this.plugin.close();
+    } catch (_) {}
+    await this._finish("Desconectado.");
+  }
+
+  /** Cancela os ouvintes de dados e de cabo desconectado. */
+  async _removeListeners() {
+    for (const listener of this.listeners) await listener.remove();
+    this.listeners = [];
+  }
+
+  /**
+   * @brief Encerra a conexão uma única vez e chama `onClose`.
+   * @param reason Motivo mostrado ao usuário.
+   */
+  async _finish(reason) {
+    if (this.closed) return;
+    this.closed = true;
+    await this._removeListeners();
+    this.onClose(reason);
+  }
+}
+
+/**
+ * @brief Órtese simulada para o modo demonstração e para testes.
+ *
+ * Imita o protocolo do firmware (`@T`, `@I`, `@E`, `@D` e os comandos). Na
+ * gravação, simula o profissional movendo o pé num ciclo suave. A trajetória
+ * e os ajustes ficam no `localStorage`, como se estivessem na flash.
+ */
 export class SimulatedTransport {
+  /** @return Sempre `true`. */
   static isSupported() {
     return true;
   }
 
+  /** Cria o simulador, recuperando o estado salvo no navegador. */
   constructor() {
     this.label = "Demonstração";
     this.onLine = () => {};
@@ -252,14 +448,20 @@ export class SimulatedTransport {
     this.repsActive = this.state.reps;
   }
 
+  /** Salva trajetória e ajustes no `localStorage`. */
   _persist() {
     localStorage.setItem("sim-state", JSON.stringify(this.state));
   }
 
+  /**
+   * @brief Entrega uma linha ao app de forma assíncrona, como a USB faria.
+   * @param line Linha sem quebra de linha.
+   */
   _emit(line) {
     setTimeout(() => this.onLine(line), 0);
   }
 
+  /** Emite a linha `@I` com o estado atual. */
   _info() {
     const s = this.state.samples;
     const ticks = s.map((p) => p[1]);
@@ -270,6 +472,7 @@ export class SimulatedTransport {
     );
   }
 
+  /** Inicia a simulação (movimento a cada 50 ms, telemetria a cada 250 ms). */
   async open() {
     this.timer = setInterval(() => this._tick(), 50);
     this.telemetryTimer = setInterval(() => this._telemetry(), 250);
@@ -277,12 +480,14 @@ export class SimulatedTransport {
     this._info();
   }
 
+  /** Para a simulação e chama `onClose`. */
   async close() {
     clearInterval(this.timer);
     clearInterval(this.telemetryTimer);
     this.onClose("Demonstração encerrada.");
   }
 
+  /** Emite uma linha `@T`. */
   _telemetry() {
     const elapsed = this.playing && !this.toStart ? Math.round(this.playClock) : 0;
     const p = Math.round(this.position);
@@ -295,6 +500,7 @@ export class SimulatedTransport {
     );
   }
 
+  /** Avança a simulação: gravação, ida ao início e reprodução. */
   _tick() {
     const now = performance.now();
     const dt = now - (this.lastTick || now);
@@ -349,6 +555,7 @@ export class SimulatedTransport {
     }
   }
 
+  /** Termina a gravação e salva, como o firmware faz. */
   _finishRecording() {
     this.logging = false;
     this._emit(`@E,REC_STOP,${this.state.samples.length}`);
@@ -359,6 +566,10 @@ export class SimulatedTransport {
     this._info();
   }
 
+  /**
+   * @brief Recebe um comando e responde como o firmware.
+   * @param text Linha de comando.
+   */
   async write(text) {
     const cmd = text.trim();
     if (this.uploading) {

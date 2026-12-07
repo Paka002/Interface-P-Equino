@@ -1,0 +1,40 @@
+/*
+ * Ajustes do tema doxygen-awesome-css com as cores do app da órtese
+ * (app/css/style.css). Carregado depois do tema, pelo HTML_EXTRA_STYLESHEET.
+ */
+
+html {
+  --primary-color: #1d4ed8;
+  --primary-dark-color: #1e40af;
+  --primary-light-color: #60a5fa;
+  --side-nav-fixed-width: 300px;
+  --content-maxwidth: 1100px;
+}
+
+html.dark-mode {
+  --primary-color: #60a5fa;
+  --primary-dark-color: #93c5fd;
+  --primary-light-color: #1d4ed8;
+}
+
+/* Logo do pé no topo da barra lateral. */
+#projectlogo img {
+  /* O SVG não tem tamanho próprio: sem width/height ele some na tabela. */
+  width: 48px;
+  height: 48px;
+  max-height: none;
+  border-radius: 12px;
+}
+
+/* Diagramas mermaid centralizados e sem a moldura dos blocos de código. */
+pre.mermaid {
+  background: transparent;
+  border: none;
+  text-align: center;
+}
+
+/* Capturas de tela do README com cantos arredondados e sombra leve. */
+.image img {
+  border-radius: 12px;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.15);
+}

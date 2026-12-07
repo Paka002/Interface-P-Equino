@@ -1,0 +1,88 @@
+# Configuração do Doxygen para todo o projeto da órtese: firmware (C++),
+# aplicativo (JavaScript), plugin USB do app Android (Java) e interface
+# desktop (Python).
+# Gerar:  doxygen            (resultado em docs/html/index.html)
+# Requer: doxygen, graphviz e python3 (filtros em tools/doxygen/).
+# Opções não listadas aqui usam o padrão do Doxygen.
+
+PROJECT_NAME           = "Órtese Ativa"
+PROJECT_BRIEF          = "Firmware ESP32-S3 + STS3250 e aplicativo para ensinar e reproduzir movimentos do tornozelo"
+PROJECT_NUMBER         = 2.0.0
+OUTPUT_DIRECTORY       = docs
+OUTPUT_LANGUAGE        = Brazilian
+INPUT_ENCODING         = UTF-8
+
+# Fontes e READMEs; o README da raiz é a página inicial.
+INPUT                  = README.md \
+                         include src \
+                         app/README.md app/js app/sw.js \
+                         android-app/README.md \
+                         android-app/android/app/src/main/java \
+                         desktop/README.md desktop/servo_interface.py
+FILE_PATTERNS          = *.h *.cpp *.js *.java *.py *.md
+# Lê comandos Doxygen (@brief, @param...) dentro das docstrings do Python.
+PYTHON_DOCSTRING       = NO
+RECURSIVE              = YES
+USE_MDFILE_AS_MAINPAGE = ./README.md
+MARKDOWN_SUPPORT       = YES
+IMAGE_PATH             = docs/img
+
+# O Doxygen não lê JavaScript moderno: o filtro converte cada .js em
+# declarações no estilo C++ (mesmas linhas). O filtro de Markdown cria os
+# identificadores dos títulos para os links do índice dos README, e o de
+# Python esconde os atributos self.x (widgets da interface Tkinter).
+EXTENSION_MAPPING      = js=C++
+FILTER_PATTERNS        = "*.js=python3 tools/doxygen/js_filter.py" \
+                         "*.md=python3 tools/doxygen/md_filter.py" \
+                         "*.py=python3 tools/doxygen/py_filter.py"
+FILTER_SOURCE_FILES    = NO
+
+# Extração
+EXTRACT_ALL            = NO
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = NO
+JAVADOC_AUTOBRIEF      = YES
+SORT_MEMBER_DOCS       = NO
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+
+# Avisos: ajudam a manter a documentação completa.
+QUIET                  = YES
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+
+# Saída
+GENERATE_HTML          = YES
+GENERATE_TREEVIEW      = YES
+PROJECT_LOGO           = app/icons/icon.svg
+# Índice automático das páginas Markdown (o md_filter troca o "Sumário" por [TOC]).
+TOC_INCLUDE_HEADINGS   = 3
+
+# Tema doxygen-awesome-css (submódulo em tools/doxygen/doxygen-awesome-css):
+# visual moderno, modo escuro, botão de copiar código e índice interativo.
+# Depois de clonar o repositório: git submodule update --init
+HTML_HEADER            = tools/doxygen/header.html
+HTML_COLORSTYLE        = LIGHT
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
+HTML_EXTRA_STYLESHEET  = tools/doxygen/doxygen-awesome-css/doxygen-awesome.css \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-sidebar-only.css \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-sidebar-only-darkmode-toggle.css \
+                         tools/doxygen/theme.css
+HTML_EXTRA_FILES       = tools/doxygen/doxygen-awesome-css/doxygen-awesome-darkmode-toggle.js \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-fragment-copy-button.js \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-paragraph-link.js \
+                         tools/doxygen/doxygen-awesome-css/doxygen-awesome-interactive-toc.js
+GENERATE_LATEX         = NO
+
+# Diagramas de classes e de dependências (requer Graphviz: pacote graphviz).
+HAVE_DOT               = YES
+CLASS_GRAPH            = YES
+COLLABORATION_GRAPH    = YES
+INCLUDE_GRAPH          = YES
+DOT_IMAGE_FORMAT       = svg

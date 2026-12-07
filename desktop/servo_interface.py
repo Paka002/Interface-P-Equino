@@ -1,7 +1,12 @@
-"""Interface USB serial para o controlador de servo ESP32.
+"""@file servo_interface.py
+@brief Interface desktop (Tkinter) de engenharia para a órtese, pela USB serial.
 
-Requer apenas tkinter (biblioteca padrão) e pyserial. Toda comunicação serial
-é realizada fora da thread da interface gráfica.
+Envia comandos ao firmware, mostra a telemetria `@T` em cartões e num gráfico,
+coleta a trajetória em CSV (comando `d`), envia um CSV para a órtese
+(comando `u`) e salva o diagnóstico `@D` da gravação e da reprodução.
+
+Requer apenas tkinter (biblioteca padrão) e pyserial. Toda a comunicação serial
+fica numa thread separada (SerialWorker); a interface só consome eventos.
 """
 
 import csv
@@ -18,15 +23,19 @@ try:
     import serial
     from serial.tools import list_ports
 except ImportError:
+    ## Módulo pyserial, ou `None` se não estiver instalado (a interface avisa ao conectar).
     serial = None
+    ## Listagem de portas do pyserial, ou `None` se ele não estiver instalado.
     list_ports = None
 
+## Cabeçalho do CSV que o firmware imprime no comando `d`.
 CSV_HEADER = [
     "tempo_ms",
     "ticks_brutos",
     "ticks_continuos",
     "angulo_continuo_graus",
 ]
+## Os 18 primeiros campos da linha `@T` (os extras da versão 2 são ignorados).
 TELEMETRY_FIELDS = [
     "positionRaw", "positionTicks", "goalRaw", "goalTicks", "speedRaw",
     "speedTicks", "loadRaw", "loadPercent", "voltage", "temp", "status",
@@ -36,9 +45,20 @@ TELEMETRY_FIELDS = [
 
 
 class SerialWorker(threading.Thread):
-    """Dono exclusivo da porta serial; envia eventos para a thread Tk."""
+    """@brief Thread dona exclusiva da porta serial.
+
+    Recebe pedidos da interface pela fila `commands` e devolve eventos pela fila
+    `events`, como tuplas:
+    - `("state", conectado, mensagem)`: conexão aberta ou fechada;
+    - `("line", texto)`: linha recebida do firmware;
+    - `("sent", texto)`: comando enviado;
+    - `("error", texto)` / `("info", texto)`: mensagens para o histórico.
+    """
 
     def __init__(self, events):
+        """@brief Cria a thread (ainda parada).
+        @param events Fila onde os eventos são entregues à interface.
+        """
         super().__init__(daemon=True)
         self.events = events
         self.commands = queue.Queue()
@@ -46,21 +66,34 @@ class SerialWorker(threading.Thread):
         self.running = True
 
     def request_connect(self, port, baudrate):
+        """@brief Pede para abrir a porta.
+        @param port Nome da porta (ex.: `COM7` ou `/dev/ttyACM0`).
+        @param baudrate Velocidade em baud.
+        """
         self.commands.put(("connect", port, baudrate))
 
     def request_disconnect(self):
+        """@brief Pede para fechar a porta."""
         self.commands.put(("disconnect",))
 
     def send_line(self, text):
+        """@brief Pede o envio de uma linha de comando.
+        @param text Comando, sem quebra de linha.
+        """
         self.commands.put(("send", text))
 
     def upload(self, samples):
+        """@brief Pede o envio de uma trajetória (`u`, pontos e `fim`).
+        @param samples Lista de pares `(tempo_ms, ticks_continuos)` como texto.
+        """
         self.commands.put(("upload", samples))
 
     def stop(self):
+        """@brief Pede o fim da thread, fechando a porta."""
         self.commands.put(("quit",))
 
     def _close(self):
+        """@brief Fecha a porta, se aberta, e avisa a interface."""
         if self.serial_port is not None:
             try:
                 self.serial_port.close()
@@ -70,6 +103,10 @@ class SerialWorker(threading.Thread):
             self.events.put(("state", False, "Desconectado."))
 
     def _connect(self, port, baudrate):
+        """@brief Abre a porta com DTR e RTS desligados, para não reiniciar a ESP32.
+        @param port Nome da porta.
+        @param baudrate Velocidade em baud.
+        """
         self._close()
         if serial is None:
             self.events.put(("state", False, "pyserial não está instalado."))
@@ -92,6 +129,9 @@ class SerialWorker(threading.Thread):
             self.events.put(("state", False, "Falha ao conectar: %s" % exc))
 
     def _write(self, text):
+        """@brief Envia uma linha terminada em `\\n`; fecha a porta se a escrita falhar.
+        @param text Comando.
+        """
         if self.serial_port is None or not self.serial_port.is_open:
             self.events.put(("error", "Envio ignorado: porta não conectada."))
             return
@@ -104,6 +144,9 @@ class SerialWorker(threading.Thread):
             self._close()
 
     def _upload(self, samples):
+        """@brief Envia a trajetória ao firmware.
+        @param samples Lista de pares `(tempo_ms, ticks_continuos)`.
+        """
         if self.serial_port is None or not self.serial_port.is_open:
             self.events.put(("error", "Upload ignorado: porta não conectada."))
             return
@@ -115,6 +158,9 @@ class SerialWorker(threading.Thread):
         self.events.put(("info", "Upload enviado: %d amostras e marcador fim." % len(samples)))
 
     def _handle_command(self, command):
+        """@brief Executa um pedido da fila `commands`.
+        @param command Tupla com a ação (`connect`, `disconnect`, `send`, `upload` ou `quit`) e os argumentos.
+        """
         action = command[0]
         if action == "connect":
             self._connect(command[1], command[2])
@@ -129,6 +175,7 @@ class SerialWorker(threading.Thread):
             self._close()
 
     def run(self):
+        """@brief Laço da thread: atende os pedidos e lê as linhas recebidas."""
         while self.running:
             try:
                 command = self.commands.get(timeout=0.02)
@@ -148,7 +195,9 @@ class SerialWorker(threading.Thread):
 
 
 class ServoInterface(tk.Tk):
+    """@brief Janela principal da interface desktop."""
     def __init__(self):
+        """@brief Cria a janela, inicia o SerialWorker e começa a processar eventos."""
         super().__init__()
         self.title("Meu Servo")
         self.geometry("1180x780")
@@ -178,6 +227,7 @@ class ServoInterface(tk.Tk):
         self.after(50, self.process_events)
 
     def _build_ui(self):
+        """@brief Monta os painéis: conexão, ações, cartões de telemetria, gráfico e histórico."""
         c = self.colors
 
         def label(parent, text=None, variable=None, **kwargs):
@@ -297,6 +347,7 @@ class ServoInterface(tk.Tk):
         self.draw_graph()
 
     def refresh_ports(self):
+        """@brief Atualiza a lista de portas seriais disponíveis."""
         if list_ports is None:
             self.add_log("pyserial não está instalado.", "ERRO")
             return
@@ -307,6 +358,7 @@ class ServoInterface(tk.Tk):
             pass
 
     def toggle_connection(self):
+        """@brief Conecta ou desconecta, conforme o estado atual."""
         if self.connected:
             self.status_value.set("Desconectando...")
             self.worker.request_disconnect()
@@ -328,6 +380,9 @@ class ServoInterface(tk.Tk):
 
     def send_command(self, command):
         # Uma sessão nova não deve ficar desenhada junto com a anterior.
+        """@brief Envia um comando; ao gravar (`l`) ou reproduzir (`r`), limpa o gráfico.
+        @param command Comando do firmware.
+        """
         if command in ("l", "r"):
             self.history.clear()
             self.graph_mode = "recording" if command == "l" else "playback"
@@ -335,9 +390,11 @@ class ServoInterface(tk.Tk):
         self.worker.send_line(command)
 
     def start_playback(self):
+        """@brief Reproduz uma vez (`r`) ou continuamente (`r loop`), conforme a opção marcada."""
         self.send_command("r loop" if self.repeat_value.get() else "r")
 
     def move_servo(self):
+        """@brief Move o servo para o ângulo digitado (comando `m`)."""
         try:
             degrees = float(self.degrees_value.get().replace(",", "."))
         except ValueError:
@@ -346,6 +403,7 @@ class ServoInterface(tk.Tk):
         self.send_command("m %g" % degrees)
 
     def start_collection(self):
+        """@brief Pergunta onde salvar e pede a trajetória ao firmware (comando `d`)."""
         if self.collecting_csv:
             messagebox.showinfo("Coleta em andamento", "A coleta atual já está aguardando o CSV.")
             return
@@ -362,12 +420,14 @@ class ServoInterface(tk.Tk):
         self.send_command("d")
 
     def finish_collection(self):
+        """@brief Salva uma coleta de CSV que foi interrompida."""
         if not self.collecting_csv:
             messagebox.showinfo("Sem coleta", "Não há coleta CSV em andamento.")
             return
         self._save_collection()
 
     def _save_collection(self):
+        """@brief Grava no arquivo escolhido as linhas de CSV recebidas."""
         if not self.collecting_csv:
             return
         destination = self.csv_destination
@@ -394,6 +454,10 @@ class ServoInterface(tk.Tk):
             self.add_log("Falha ao salvar CSV: %s" % exc, "ERRO")
 
     def load_and_upload(self):
+        """@brief Lê um CSV (`tempo_ms`, `ticks_continuos`) e, após confirmação, envia à órtese.
+
+        Aceita até 600 amostras, o limite do firmware.
+        """
         filename = filedialog.askopenfilename(
             title="Carregar CSV para o firmware", filetypes=[("CSV", "*.csv"), ("Todos os arquivos", "*.*")])
         if not filename:
@@ -424,6 +488,7 @@ class ServoInterface(tk.Tk):
         self.worker.upload(samples)
 
     def process_events(self):
+        """@brief Consome os eventos do SerialWorker (a cada 50 ms, na thread da interface)."""
         try:
             while True:
                 event = self.events.get_nowait()
@@ -445,6 +510,9 @@ class ServoInterface(tk.Tk):
             self.after(50, self.process_events)
 
     def handle_serial_line(self, line):
+        """@brief Trata uma linha recebida: diagnóstico, telemetria, CSV ou histórico.
+        @param line Linha recebida, sem quebra de linha.
+        """
         clean_line = line.replace("\x1b[2K", "").replace("\r", "")
         if clean_line.startswith("@D,"):
             self.debug_trace.append("%s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), clean_line))
@@ -480,6 +548,9 @@ class ServoInterface(tk.Tk):
 
     def parse_telemetry(self, line):
         # Firmware 2.x acrescenta campos ao final (repetição, velocidade...).
+        """@brief Lê uma linha `@T`, atualiza os cartões e acrescenta um ponto ao gráfico.
+        @param line Linha completa, começando por `@T,`.
+        """
         values = line.split(",")[1:][:len(TELEMETRY_FIELDS)]
         if len(values) != len(TELEMETRY_FIELDS):
             self.add_log("Telemetria inválida: esperado %d campos." % len(TELEMETRY_FIELDS), "ERRO")
@@ -532,6 +603,7 @@ class ServoInterface(tk.Tk):
                       telemetry["loadPercent"], telemetry["voltage"], telemetry["temp"]), "TEL")
 
     def draw_graph(self):
+        """@brief Desenha a posição real e o objetivo da sessão atual no canvas."""
         canvas = self.canvas
         canvas.delete("all")
         width, height = max(canvas.winfo_width(), 1), max(canvas.winfo_height(), 1)
@@ -583,6 +655,9 @@ class ServoInterface(tk.Tk):
         canvas.create_text(right, bottom + 20, anchor="e", fill=self.colors["muted"], text=summary)
 
     def auto_save_debug_trace(self):
+        """@brief Salva o diagnóstico em `desktop/diagnosticos/` ao fim de uma reprodução.
+        @return Caminho do arquivo salvo, ou `None` se não havia dados ou houve erro.
+        """
         if not self.debug_trace:
             return None
         try:
@@ -600,6 +675,7 @@ class ServoInterface(tk.Tk):
             return None
 
     def save_debug_trace(self):
+        """@brief Salva o diagnóstico `@D` num arquivo escolhido pelo usuário."""
         if not self.debug_trace:
             messagebox.showinfo("Sem diagnóstico", "Ainda não há registros de diagnóstico para salvar.")
             return
@@ -620,6 +696,10 @@ class ServoInterface(tk.Tk):
             messagebox.showerror("Falha ao salvar", str(exc))
 
     def add_log(self, text, category):
+        """@brief Acrescenta uma linha ao histórico, com hora e categoria.
+        @param text Mensagem.
+        @param category Categoria curta (`INFO`, `ERRO`, `TX`, `RX`, `TEL`).
+        """
         timestamp = time.strftime("%H:%M:%S")
         self.log.configure(state="normal")
         self.log.insert("end", "[%s] %-4s %s\n" % (timestamp, category, text))
@@ -627,6 +707,7 @@ class ServoInterface(tk.Tk):
         self.log.configure(state="disabled")
 
     def on_close(self):
+        """@brief Encerra o SerialWorker e fecha a janela."""
         self.worker.stop()
         self.destroy()
 

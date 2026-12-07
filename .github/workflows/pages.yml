@@ -1,9 +1,16 @@
-name: Publicar app no GitHub Pages
+name: Publicar app e documentação no GitHub Pages
+
+# Site publicado:
+#   /        app da órtese (PWA)
+#   /docs/   documentação do código gerada pelo Doxygen
+#
+# Em pull requests só gera a documentação, para mostrar avisos do Doxygen.
+# Requer Settings → Pages → Source: "GitHub Actions" no repositório.
 
 on:
   push:
     branches: [master]
-    paths: ["app/**"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -12,20 +19,57 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true  # tema doxygen-awesome-css
+
+      # Mesma versão do Doxygen usada localmente (Ubuntu 24.04): o cabeçalho
+      # tools/doxygen/header.html e o tema v2.3.4 foram feitos para ela.
+      - name: Instalar Doxygen 1.9.8 e Graphviz
+        env:
+          DOXYGEN_VERSION: 1.9.8
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends graphviz
+          tag="Release_${DOXYGEN_VERSION//./_}"
+          curl -fsSL "https://github.com/doxygen/doxygen/releases/download/$tag/doxygen-$DOXYGEN_VERSION.linux.bin.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/doxygen-$DOXYGEN_VERSION/bin" >> "$GITHUB_PATH"
+
+      - name: Versão do Doxygen
+        run: doxygen --version
+
+      - name: Gerar documentação
+        run: |
+          doxygen 2> doxygen-warnings.log
+          if [ -s doxygen-warnings.log ]; then
+            echo "::warning::O Doxygen gerou avisos (veja abaixo)."
+            cat doxygen-warnings.log
+          fi
+
+      - name: Montar o site
+        run: |
+          mkdir site
+          cp -r app/. site/
+          cp -r docs/html site/docs
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
   deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: app
       - id: deployment
         uses: actions/deploy-pages@v4
