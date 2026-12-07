@@ -1,0 +1,15 @@
+{
+  "name": "Órtese Ativa — Pé Equino",
+  "short_name": "Órtese",
+  "description": "Ensinar e executar movimentos da órtese ativa de tornozelo",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f6fb",
+  "theme_color": "#1d4ed8",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

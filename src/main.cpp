@@ -1,4 +1,7 @@
 #include <Arduino.h>
+#include <Preferences.h>
+
+constexpr const char *FIRMWARE_VERSION = "2.0.0";
 
 // ESP32 UART2 <-> conector UART (2,54 mm) da FE-URT-2.
 constexpr int SERVO_RX_PIN = 16;  // ESP32 RX <- TXD da FE-URT-2
@@ -49,12 +52,23 @@ int32_t recordedContinuousTicks = 0;
 bool hasRecordedSample = false;
 bool logging = false;
 bool playing = false;
-bool repeatPlayback = false;
 bool torqueEnabled = false;
 bool uploadingSamples = false;
 // O bit 2 de Phase seleciona 0,0146 RPM (fino) em vez de 0,732 RPM.
 bool usesFineSpeedUnit = false;
 bool movingToPlaybackStart = false;
+bool trajectoryStored = false;
+// Repetições: 0 = contínuo até receber x.
+uint16_t playbackRepetitions = 1;
+uint16_t currentRepetition = 0;
+// Escala de tempo da reprodução (100% = velocidade ensinada).
+uint8_t playbackSpeedPercent = 100;
+constexpr uint8_t MIN_SPEED_PERCENT = 10;
+constexpr uint8_t MAX_SPEED_PERCENT = 100;
+// Posição neutra (0° do tornozelo) e sentido de exibição, salvos na flash.
+int32_t neutralTicks = 0;
+bool invertDirection = false;
+Preferences storage;
 bool awaitingMoveTarget = false;
 uint32_t loggingStartedAt = 0;
 uint32_t lastLogAt = 0;
@@ -345,6 +359,11 @@ bool moveToDegrees(float degrees) {
   return true;
 }
 
+uint16_t encodeSignedPosition(int32_t ticks) {
+  return ticks < 0 ? static_cast<uint16_t>(0x8000 | -ticks)
+                   : static_cast<uint16_t>(ticks);
+}
+
 int32_t decodeSignedPosition(uint16_t encodedTicks) {
   const int32_t magnitude = encodedTicks & 0x7FFF;
   return (encodedTicks & 0x8000) ? -magnitude : magnitude;
@@ -398,19 +417,27 @@ bool updateServoTelemetry() {
   return true;
 }
 
+// Tempo da trajetória (na escala ensinada) já percorrido pela reprodução.
+uint32_t playbackElapsedMs() {
+  if (!playing || movingToPlaybackStart) return 0;
+  return static_cast<uint32_t>(
+      (static_cast<uint64_t>(millis() - playbackStartedAt) * playbackSpeedPercent) / 100);
+}
+
 void emitTelemetry() {
   if (!telemetry.valid) {
-    Serial.printf("@T,0,0,0,0,0,0,0,0,0,0,255,0,%u,%u,%u,%u,%u,%lu\n",
+    Serial.printf("@T,0,0,0,0,0,0,0,0,0,0,255,0,%u,%u,%u,%u,%u,%lu,%u,%u,%u,%u\n",
                   torqueEnabled, logging, playing, static_cast<unsigned int>(sampleCount),
                   static_cast<unsigned int>(nextPlaybackSample),
-                  static_cast<unsigned long>(playing ? millis() - playbackStartedAt : 0));
+                  static_cast<unsigned long>(playbackElapsedMs()), currentRepetition,
+                  playbackRepetitions, playbackSpeedPercent, movingToPlaybackStart);
     return;
   }
 
   const int32_t speedTicks = decodeSignedPosition(telemetry.speedRaw);
   const int32_t loadMagnitude = telemetry.loadRaw & 0x03FF;
   const float loadPercent = loadMagnitude / 10.0f;
-  Serial.printf("@T,%u,%ld,%u,%ld,%u,%ld,%u,%.1f,%.1f,%u,%u,%u,%u,%u,%u,%u,%u,%lu\n",
+  Serial.printf("@T,%u,%ld,%u,%ld,%u,%ld,%u,%.1f,%.1f,%u,%u,%u,%u,%u,%u,%u,%u,%lu,%u,%u,%u,%u\n",
                 telemetry.positionRaw, decodeSignedPosition(telemetry.positionRaw),
                 telemetry.goalRaw, decodeSignedPosition(telemetry.goalRaw),
                 telemetry.speedRaw, speedTicks, telemetry.loadRaw, loadPercent,
@@ -418,7 +445,8 @@ void emitTelemetry() {
                 telemetry.status, telemetry.moving, torqueEnabled, logging, playing,
                 static_cast<unsigned int>(sampleCount),
                 static_cast<unsigned int>(nextPlaybackSample),
-                static_cast<unsigned long>(playing ? millis() - playbackStartedAt : 0));
+                static_cast<unsigned long>(playbackElapsedMs()), currentRepetition,
+                playbackRepetitions, playbackSpeedPercent, movingToPlaybackStart);
 }
 
 void updateTelemetry() {
@@ -462,6 +490,110 @@ void updateLivePosition() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Persistência na flash (NVS) e mensagens estruturadas para o aplicativo.
+// @I = informações da trajetória/ajustes; @E = eventos pontuais.
+// ---------------------------------------------------------------------------
+struct StoredSample {
+  uint32_t timeMs;
+  int32_t continuousTicks;
+};
+
+void emitEvent(const char *name, long value = 0) {
+  Serial.printf("@E,%s,%ld\n", name, value);
+}
+
+void emitInfo() {
+  int32_t minimumTicks = 0;
+  int32_t maximumTicks = 0;
+  for (size_t i = 0; i < sampleCount; ++i) {
+    const int32_t ticks = samples[i].continuousTicks;
+    if (i == 0 || ticks < minimumTicks) minimumTicks = ticks;
+    if (i == 0 || ticks > maximumTicks) maximumTicks = ticks;
+  }
+  const uint32_t durationMs = sampleCount ? samples[sampleCount - 1].timeMs : 0;
+  Serial.printf("@I,%s,%u,%lu,%ld,%ld,%u,%ld,%u,%u,%u\n", FIRMWARE_VERSION,
+                static_cast<unsigned int>(sampleCount),
+                static_cast<unsigned long>(durationMs), minimumTicks, maximumTicks,
+                trajectoryStored, neutralTicks, invertDirection, playbackSpeedPercent,
+                playbackRepetitions);
+}
+
+bool saveTrajectory() {
+  static StoredSample buffer[MAX_SAMPLES];
+  for (size_t i = 0; i < sampleCount; ++i) {
+    buffer[i] = {samples[i].timeMs, samples[i].continuousTicks};
+  }
+  bool success = storage.putUInt("n", sampleCount) == sizeof(uint32_t);
+  if (sampleCount != 0) {
+    const size_t bytes = sampleCount * sizeof(StoredSample);
+    success = success && storage.putBytes("traj", buffer, bytes) == bytes;
+  } else {
+    storage.remove("traj");
+  }
+  trajectoryStored = success && sampleCount != 0;
+  if (success) {
+    Serial.printf("Trajetoria salva na flash (%u amostras).\n",
+                  static_cast<unsigned int>(sampleCount));
+    emitEvent("SAVED", static_cast<long>(sampleCount));
+  } else {
+    Serial.println("Falha ao salvar a trajetoria na flash.");
+    emitEvent("SAVE_ERROR");
+  }
+  return success;
+}
+
+void loadTrajectory() {
+  static StoredSample buffer[MAX_SAMPLES];
+  const uint32_t count = storage.getUInt("n", 0);
+  sampleCount = 0;
+  trajectoryStored = false;
+  if (count == 0 || count > MAX_SAMPLES) return;
+
+  const size_t bytes = count * sizeof(StoredSample);
+  if (storage.getBytesLength("traj") != bytes || storage.getBytes("traj", buffer, bytes) != bytes) {
+    Serial.println("Trajetoria da flash invalida; ignorada.");
+    return;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    samples[i] = {buffer[i].timeMs, encodeSignedPosition(buffer[i].continuousTicks),
+                  buffer[i].continuousTicks};
+  }
+  sampleCount = count;
+  trajectoryStored = true;
+  Serial.printf("Trajetoria carregada da flash: %u amostras.\n",
+                static_cast<unsigned int>(sampleCount));
+}
+
+void loadSettings() {
+  neutralTicks = storage.getInt("zero", 0);
+  invertDirection = storage.getBool("inv", false);
+  playbackSpeedPercent = constrain(storage.getUChar("vel", 100), MIN_SPEED_PERCENT,
+                                   MAX_SPEED_PERCENT);
+  playbackRepetitions = storage.getUShort("reps", 1);
+}
+
+void clearTrajectory(bool fromFlash) {
+  sampleCount = 0;
+  previousRecordedTicks = 0;
+  recordedContinuousTicks = 0;
+  hasRecordedSample = false;
+  if (fromFlash) {
+    storage.remove("traj");
+    storage.putUInt("n", 0);
+    trajectoryStored = false;
+  }
+}
+
+void finishRecording(const char *reason) {
+  logging = false;
+  Serial.printf("%s: %u amostras.\n", reason, static_cast<unsigned int>(sampleCount));
+  emitEvent("REC_STOP", static_cast<long>(sampleCount));
+  // Duas amostras são o mínimo para haver movimento a reproduzir.
+  if (sampleCount >= 2) saveTrajectory();
+  emitInfo();
+}
+
 void recordSample() {
   uint16_t ticks = 0;
   if (!readPresentPosition(ticks)) {
@@ -469,8 +601,7 @@ void recordSample() {
     return;
   }
   if (sampleCount >= MAX_SAMPLES) {
-    logging = false;
-    Serial.println("Buffer cheio; registro interrompido.");
+    finishRecording("Tempo maximo atingido; registro encerrado");
     return;
   }
 
@@ -511,7 +642,9 @@ bool isNearContinuousTarget(uint16_t rawTicks, int32_t targetTicks) {
 void stopPlaybackWithError(const char *message) {
   playing = false;
   movingToPlaybackStart = false;
+  currentRepetition = 0;
   Serial.printf("@D,PLAY_ERROR,%s\n", message);
+  Serial.printf("@E,PLAY_ERROR,0,%s\n", message);
   Serial.println(message);
 }
 
@@ -604,17 +737,23 @@ void updatePlayback() {
           decodeSignedPosition(actualTicks), finalTargetTicks);
       Serial.printf("@D,PLAY_DONE,actual=%ld,target=%ld\n", finalActualTicks,
                     finalTargetTicks);
-      if (repeatPlayback) {
-        Serial.println("Reproducao concluida. Reiniciando pelo ponto inicial.");
+      emitEvent("REP_DONE", currentRepetition);
+      if (playbackRepetitions == 0 || currentRepetition < playbackRepetitions) {
+        ++currentRepetition;
+        Serial.printf("Repeticao %u concluida. Reiniciando pelo ponto inicial.\n",
+                      currentRepetition - 1);
         startPlayback();
       } else {
         Serial.println("Reproducao concluida.");
+        emitEvent("PLAY_DONE", currentRepetition);
+        currentRepetition = 0;
       }
     }
     return;
   }
 
-  const uint32_t elapsed = now - playbackStartedAt;
+  // O relógio da trajetória anda mais devagar quando a velocidade é < 100%.
+  const uint32_t elapsed = playbackElapsedMs();
   if (elapsed < samples[nextPlaybackSample].timeMs) return;
 
   uint16_t actualTicks = 0;
@@ -631,7 +770,7 @@ void updatePlayback() {
       decodeSignedPosition(actualTicks), previousTargetTicks);
   const uint16_t speed = speedForSegment(
       actualContinuousTicks, previousTargetTicks, currentTargetTicks,
-      current.timeMs - previous.timeMs);
+      (current.timeMs - previous.timeMs) * 100 / playbackSpeedPercent);
   if (!commandPosition(currentTargetTicks, speed)) {
     stopPlaybackWithError("Falha durante a reproducao.");
     return;
@@ -643,16 +782,14 @@ void updatePlayback() {
   ++nextPlaybackSample;
 }
 
-uint16_t encodeSignedPosition(int32_t ticks) {
-  return ticks < 0 ? static_cast<uint16_t>(0x8000 | -ticks)
-                   : static_cast<uint16_t>(ticks);
-}
-
 void processUploadedSample(const String &line) {
   if (line.equalsIgnoreCase("fim")) {
     uploadingSamples = false;
     Serial.printf("Importacao concluida: %u amostras. Use r para reproduzir.\n",
                   static_cast<unsigned int>(sampleCount));
+    emitEvent("UPLOAD_DONE", static_cast<long>(sampleCount));
+    if (sampleCount >= 2) saveTrajectory();
+    emitInfo();
     return;
   }
   if (sampleCount >= MAX_SAMPLES) {
@@ -682,22 +819,118 @@ void processUploadedSample(const String &line) {
 }
 
 void printHelp() {
-  Serial.println("\nTeste STS3250 + FE-URT-2 + ESP32");
+  Serial.printf("\nOrtese STS3250 + FE-URT-2 + ESP32 (firmware %s)\n", FIRMWARE_VERSION);
   Serial.println("Comandos:");
   Serial.println("  p          - verifica a comunicacao (PING)");
   Serial.println("  a          - le e mostra o angulo atual do encoder");
   Serial.println("  v          - liga/desliga a posicao ao vivo (atualiza a cada 100 ms)");
   Serial.println("  m 180      - move para 180 graus (0 a 360)");
   Serial.println("  m          - pede a posicao no proximo envio");
-  Serial.println("  l          - inicia o registro do feedback em RAM");
-  Serial.println("  r          - reproduz uma vez com feedback");
-  Serial.println("  r loop     - reproduz continuamente ate receber x");
-  Serial.println("  x          - para o registro ou a reproducao");
+  Serial.println("  l          - inicia o registro (ensinar); torque desligado");
+  Serial.println("  r          - reproduz com o numero de repeticoes configurado");
+  Serial.println("  r 10       - reproduz 10 vezes; r loop = continuo ate receber x");
+  Serial.println("  x          - para o registro ou a reproducao (servo segura a posicao)");
+  Serial.println("  e          - EMERGENCIA: para tudo e desliga o torque");
   Serial.println("  d          - imprime as amostras em CSV no Monitor Serial");
-  Serial.println("  c          - apaga as amostras armazenadas");
+  Serial.println("  c          - apaga a trajetoria da RAM e da flash");
+  Serial.println("  s          - salva a trajetoria atual na flash");
   Serial.println("  u          - importa CSV: envie tempo_ms,ticks_continuos e finalize com fim");
   Serial.println("  o          - desabilita o torque do servo");
+  Serial.println("  vel 60     - velocidade da reproducao em % (10 a 100)");
+  Serial.println("  rep 5      - repeticoes padrao (0 = continuo)");
+  Serial.println("  zero       - define a posicao atual como neutra (0 graus)");
+  Serial.println("  inv 0|1    - inverte o sentido exibido do angulo");
+  Serial.println("  info       - resumo da trajetoria e ajustes (@I)");
   Serial.println("  h          - mostra esta ajuda");
+}
+
+bool stopActivity() {
+  bool stopped = false;
+  if (logging) {
+    finishRecording("Registro encerrado");
+    stopped = true;
+  }
+  if (playing) {
+    playing = false;
+    movingToPlaybackStart = false;
+    currentRepetition = 0;
+    stopped = true;
+    Serial.println("Reproducao interrompida.");
+    emitEvent("PLAY_STOP");
+  }
+  return stopped;
+}
+
+// Lê "<palavra> <inteiro>"; devolve false se o argumento estiver ausente/inválido.
+bool parseIntegerArgument(const String &command, size_t wordLength, long &value) {
+  String argument = command.substring(wordLength);
+  argument.trim();
+  if (argument.length() == 0) return false;
+  char *end = nullptr;
+  value = strtol(argument.c_str(), &end, 10);
+  return end != argument.c_str() && *end == '\0';
+}
+
+bool commandIs(const String &command, const char *word) {
+  const size_t length = strlen(word);
+  return command.length() >= length && command.substring(0, length).equalsIgnoreCase(word) &&
+         (command.length() == length || command.charAt(length) == ' ');
+}
+
+// Comandos de palavra inteira (ajustes). Retorna true se tratou o comando.
+bool executeSettingCommand(const String &command) {
+  long value = 0;
+  if (commandIs(command, "info")) {
+    emitInfo();
+    return true;
+  }
+  if (commandIs(command, "vel")) {
+    if (!parseIntegerArgument(command, 3, value) || value < MIN_SPEED_PERCENT ||
+        value > MAX_SPEED_PERCENT) {
+      Serial.printf("Use vel %u a %u.\n", MIN_SPEED_PERCENT, MAX_SPEED_PERCENT);
+      return true;
+    }
+    playbackSpeedPercent = static_cast<uint8_t>(value);
+    storage.putUChar("vel", playbackSpeedPercent);
+    Serial.printf("Velocidade da reproducao: %u%%.\n", playbackSpeedPercent);
+    emitInfo();
+    return true;
+  }
+  if (commandIs(command, "rep")) {
+    if (!parseIntegerArgument(command, 3, value) || value < 0 || value > 999) {
+      Serial.println("Use rep 0 a 999 (0 = continuo).");
+      return true;
+    }
+    playbackRepetitions = static_cast<uint16_t>(value);
+    storage.putUShort("reps", playbackRepetitions);
+    Serial.printf("Repeticoes: %u.\n", playbackRepetitions);
+    emitInfo();
+    return true;
+  }
+  if (commandIs(command, "zero")) {
+    uint16_t ticks = 0;
+    if (!enableFullAngleFeedback() || !readPresentPosition(ticks)) {
+      Serial.println("Falha ao ler a posicao para definir o neutro.");
+      return true;
+    }
+    neutralTicks = decodeSignedPosition(ticks);
+    storage.putInt("zero", neutralTicks);
+    Serial.printf("Posicao neutra definida em %ld ticks.\n", neutralTicks);
+    emitInfo();
+    return true;
+  }
+  if (commandIs(command, "inv")) {
+    if (!parseIntegerArgument(command, 3, value) || (value != 0 && value != 1)) {
+      Serial.println("Use inv 0 ou inv 1.");
+      return true;
+    }
+    invertDirection = value == 1;
+    storage.putBool("inv", invertDirection);
+    Serial.printf("Sentido %s.\n", invertDirection ? "invertido" : "normal");
+    emitInfo();
+    return true;
+  }
+  return false;
 }
 
 void executeCommand(String command) {
@@ -725,6 +958,8 @@ void executeCommand(String command) {
     moveToDegrees(degrees);
     return;
   }
+
+  if (executeSettingCommand(command)) return;
 
   const char action = tolower(command.charAt(0));
   switch (action) {
@@ -767,66 +1002,82 @@ void executeCommand(String command) {
       // segurar ou corrigir a posição durante a gravação.
       if (!setTorque(false)) {
         Serial.println("Falha ao desligar o torque; registro nao iniciado.");
+        emitEvent("REC_ERROR");
         break;
       }
       if (!enableFullAngleFeedback()) {
         Serial.println("Registro nao iniciado: o sentido da rotacao nao pode ser preservado.");
+        emitEvent("REC_ERROR");
         break;
       }
-      sampleCount = 0;
-      previousRecordedTicks = 0;
-      recordedContinuousTicks = 0;
-      hasRecordedSample = false;
+      clearTrajectory(false);
       loggingStartedAt = millis();
       lastLogAt = 0;
       logging = true;
       Serial.println("Torque desligado. Registro iniciado (100 ms por amostra). Use x para parar.");
+      emitEvent("REC_START");
       break;
     case 'r': {
       String argument = command.substring(1);
       argument.trim();
-      repeatPlayback = argument.equalsIgnoreCase("loop");
-      if (argument.length() != 0 && !repeatPlayback) {
-        Serial.println("Opcao de reproducao invalida. Use r ou r loop.");
-        break;
-      }
-      if (repeatPlayback) Serial.println("Repeticao continua ativada. Use x para parar.");
-      startPlayback();
-      break;
-    }
-    case 'x': {
-      bool stopped = false;
-      if (logging) {
-        logging = false;
-        stopped = true;
-        Serial.printf("Registro interrompido: %u amostras. Use r para reproduzir.\n",
-                      static_cast<unsigned int>(sampleCount));
+      long repetitions = playbackRepetitions;
+      if (argument.equalsIgnoreCase("loop")) {
+        repetitions = 0;
+      } else if (argument.length() != 0) {
+        char *end = nullptr;
+        repetitions = strtol(argument.c_str(), &end, 10);
+        if (end == argument.c_str() || *end != '\0' || repetitions < 0 || repetitions > 999) {
+          Serial.println("Opcao de reproducao invalida. Use r, r 10 ou r loop.");
+          break;
+        }
       }
       if (playing) {
-        playing = false;
-        movingToPlaybackStart = false;
-        stopped = true;
-        Serial.println("Reproducao interrompida.");
+        Serial.println("Reproducao ja em andamento.");
+        break;
       }
-      if (!stopped) Serial.println("Nada em execucao.");
+      playbackRepetitions = static_cast<uint16_t>(repetitions);
+      currentRepetition = 1;
+      if (repetitions == 0) Serial.println("Repeticao continua ativada. Use x para parar.");
+      startPlayback();
+      if (!playing) currentRepetition = 0;
       break;
     }
+    case 'x':
+      if (!stopActivity()) Serial.println("Nada em execucao.");
+      break;
+    case 'e':
+      stopActivity();
+      if (setTorque(false)) {
+        Serial.println("EMERGENCIA: movimento parado e torque desligado.");
+      } else {
+        Serial.println("EMERGENCIA: movimento parado, mas falha ao desligar o torque!");
+      }
+      emitEvent("ESTOP", torqueEnabled ? 0 : 1);
+      break;
     case 'd':
       dumpSamplesAsCsv();
       break;
     case 'c':
-      sampleCount = 0;
-      previousRecordedTicks = 0;
-      recordedContinuousTicks = 0;
-      hasRecordedSample = false;
-      Serial.println("Amostras apagadas.");
+      if (logging || playing) {
+        Serial.println("Pare o registro ou a reproducao antes de apagar.");
+        break;
+      }
+      clearTrajectory(true);
+      Serial.println("Trajetoria apagada da RAM e da flash.");
+      emitEvent("CLEARED");
+      emitInfo();
+      break;
+    case 's':
+      if (sampleCount < 2) Serial.println("Nada para salvar.");
+      else saveTrajectory();
+      emitInfo();
       break;
     case 'u':
       if (logging || playing) {
         Serial.println("Pare o registro ou a reproducao antes de importar.");
         break;
       }
-      sampleCount = 0;
+      clearTrajectory(false);
       uploadingSamples = true;
       Serial.println("Importacao iniciada. Envie tempo_ms,ticks_continuos; finalize com fim.");
       break;
@@ -865,12 +1116,16 @@ void setup() {
   Serial.begin(115200);
   Serial.setTimeout(100);
   servoBus.begin(SERVO_BAUD, SERIAL_8N1, SERVO_RX_PIN, SERVO_TX_PIN);
+  storage.begin("ortese", false);
+  loadSettings();
+  loadTrajectory();
 
   delay(300);
   printHelp();
   if (!pingServo()) {
     Serial.println("Servo nao encontrado. Confirme a alimentacao e a ligacao TTL.");
   }
+  emitInfo();
 }
 
 void loop() {

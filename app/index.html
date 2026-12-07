@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1d4ed8">
+  <meta name="description" content="Controle da órtese ativa para prevenção de pé equino">
+  <title>Órtese Ativa</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body data-mode="offline">
+  <header class="topbar">
+    <div class="brand">
+      <img src="icons/icon.svg" alt="" width="36" height="36">
+      <div>
+        <strong>Órtese Ativa</strong>
+        <span>Prevenção de pé equino</span>
+      </div>
+    </div>
+    <button id="connPill" class="conn-pill" data-state="off" type="button">
+      <span class="dot"></span><span id="connPillText">Desconectada</span>
+    </button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab" role="tab" aria-selected="true" data-target="tab-session" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9" /><path d="M12 7v5l3 2" /></svg>
+      Sessão
+    </button>
+    <button class="tab" role="tab" aria-selected="false" data-target="tab-tech" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></svg>
+      Técnico
+    </button>
+  </nav>
+
+  <main>
+    <!-- ================================================================= -->
+    <!-- SESSÃO (uso clínico)                                               -->
+    <!-- ================================================================= -->
+    <section id="tab-session" class="panel" role="tabpanel">
+      <div id="connectCard" class="card connect-card">
+        <svg class="connect-art" viewBox="0 0 260 90" aria-hidden="true">
+          <rect x="8" y="10" width="44" height="72" rx="8" class="art-device" />
+          <rect x="22" y="16" width="16" height="3" rx="1.5" class="art-detail" />
+          <path d="M52 62 C 100 62, 110 30, 160 30 L 190 30" class="art-cable" />
+          <rect x="190" y="14" width="62" height="34" rx="8" class="art-board" />
+          <circle cx="221" cy="31" r="8" class="art-detail" />
+        </svg>
+        <h1>Conecte a órtese</h1>
+        <p>Ligue o cabo <strong>USB‑C</strong> do celular (ou computador) na porta USB da órtese e toque em
+          <em>Conectar</em>. Depois da primeira vez, ela conecta sozinha ao plugar o cabo.</p>
+        <button id="connectBtn" class="btn btn-primary btn-xl" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0zM12 16v5" /></svg>
+          <span class="label">Conectar órtese</span>
+        </button>
+        <div id="unsupported" class="notice notice-error" hidden>
+          Este navegador não consegue acessar o USB. Abra esta página no <strong>Google Chrome</strong>
+          (Android ou computador) ou no Microsoft Edge.
+        </div>
+        <button id="demoBtn" class="btn btn-ghost" type="button">Experimentar em modo demonstração</button>
+      </div>
+
+      <div id="sessionView" hidden>
+        <div id="statusBanner" class="banner" data-tone="ok" aria-live="polite">
+          <span class="banner-icon" aria-hidden="true"></span>
+          <div>
+            <strong id="statusTitle">Pronto</strong>
+            <span id="statusText"></span>
+          </div>
+        </div>
+        <div id="safetyWarnings" class="notice notice-warning" hidden></div>
+
+        <div class="session-grid">
+          <!-- Visual do tornozelo -->
+          <div class="card ankle-card">
+            <div class="card-head">
+              <h2>Tornozelo agora</h2>
+            </div>
+            <svg id="ankle" viewBox="0 0 330 250" role="img" aria-label="Posição atual do pé">
+              <path id="rangeArc" class="range-arc" d="" />
+              <text id="rangeLabelMax" class="range-label"></text>
+              <text id="rangeLabelMin" class="range-label"></text>
+              <line x1="110" y1="132" x2="300" y2="132" class="neutral-line" />
+              <text x="304" y="136" class="neutral-label">0°</text>
+              <!-- perna -->
+              <rect x="88" y="0" width="44" height="140" rx="20" class="leg" />
+              <rect x="82" y="34" width="56" height="56" rx="12" class="cuff" />
+              <!-- pé alvo (reprodução) -->
+              <g id="footTarget" class="foot-target" style="opacity:0">
+                <path d="M86 116 Q76 150 98 160 L262 160 Q284 158 280 140 Q274 128 240 126 L140 116 Z" />
+              </g>
+              <!-- pé atual -->
+              <g id="footActual" class="foot-actual">
+                <path class="foot" d="M86 116 Q76 150 98 160 L262 160 Q284 158 280 140 Q274 128 240 126 L140 116 Z" />
+                <rect x="92" y="162" width="186" height="9" rx="4.5" class="plate" />
+              </g>
+              <circle cx="110" cy="132" r="13" class="motor" />
+              <circle cx="110" cy="132" r="4" class="motor-axis" />
+            </svg>
+            <div class="angle-readout">
+              <span id="angleValue">—</span>
+              <span id="angleLabel"></span>
+            </div>
+            <ul class="legend">
+              <li><i class="sw sw-actual"></i>pé agora</li>
+              <li><i class="sw sw-range"></i>amplitude ensinada</li>
+              <li class="only-run"><i class="sw sw-target"></i>alvo</li>
+            </ul>
+          </div>
+
+          <div class="flow">
+            <ol class="steps">
+              <li id="step-teach" data-state="current"><span>1</span>Ensinar</li>
+              <li id="step-review" data-state="todo"><span>2</span>Conferir</li>
+              <li id="step-run" data-state="todo"><span>3</span>Executar</li>
+            </ol>
+
+            <!-- 1. Ensinar -->
+            <div class="card step-card" id="teachCard">
+              <h2><span class="step-num">1</span> Ensinar o movimento</h2>
+              <div id="teachIdle">
+                <p class="hint">O motor fica <strong>solto</strong>. Mova o pé do paciente devagar, pela amplitude
+                  desejada, no ritmo que a órtese deve repetir. Depois toque em <em>Concluir</em>.</p>
+                <button id="teachStartBtn" class="btn btn-teach btn-xl" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" /></svg>
+                  <span class="label">Começar a ensinar</span>
+                </button>
+              </div>
+              <div id="teachActive" hidden>
+                <div class="teach-live">
+                  <span class="rec-dot" aria-hidden="true"></span>
+                  <span id="teachTimer" class="big-number">0:00</span>
+                  <span id="teachRemaining" class="muted"></span>
+                </div>
+                <div class="progress"><div id="teachProgress"></div></div>
+                <button id="teachStopBtn" class="btn btn-primary btn-xl" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5L20 7" /></svg>
+                  <span class="label">Concluir ensino</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 2. Conferir -->
+            <div class="card step-card" id="reviewCard">
+              <h2><span class="step-num">2</span> Movimento ensinado</h2>
+              <p id="reviewEmpty" class="empty">Nenhum movimento ensinado ainda.</p>
+              <div id="chartWrap" hidden>
+                <canvas id="chart" aria-label="Gráfico do ângulo do tornozelo ao longo do tempo"></canvas>
+                <ul class="legend">
+                  <li><i class="sw sw-range"></i>ensinado</li>
+                  <li class="only-run"><i class="sw sw-actual"></i>executado agora</li>
+                  <li class="only-teach"><i class="sw sw-teach"></i>sendo gravado</li>
+                </ul>
+              </div>
+              <dl id="reviewStats" class="stats" hidden>
+                <div><dt>Máx. dorsiflexão</dt><dd id="statMax">—</dd></div>
+                <div><dt>Máx. plantiflexão</dt><dd id="statMin">—</dd></div>
+                <div><dt>Amplitude</dt><dd id="statRange">—</dd></div>
+                <div><dt>Duração</dt><dd id="statDuration">—</dd></div>
+                <div class="stat-wide"><dd id="statStored" class="stored-badge" data-ok="0">—</dd></div>
+              </dl>
+            </div>
+
+            <!-- 3. Executar -->
+            <div class="card step-card" id="runCard">
+              <h2><span class="step-num">3</span> Executar</h2>
+              <div id="runIdle">
+                <div class="setting">
+                  <label>Repetições</label>
+                  <div class="stepper">
+                    <button id="repMinus" class="btn-round" type="button" aria-label="Menos repetições">−</button>
+                    <div class="stepper-value"><span id="repValue">5</span><small id="repCaption">repetições</small></div>
+                    <button id="repPlus" class="btn-round" type="button" aria-label="Mais repetições">+</button>
+                  </div>
+                  <div id="repPresets" class="chips"></div>
+                </div>
+                <div class="setting">
+                  <label for="speedSlider">Velocidade <strong id="speedValue">100%</strong>
+                    <small id="speedCaption" class="muted"></small></label>
+                  <input id="speedSlider" type="range" min="10" max="100" step="5" value="100">
+                  <div id="speedPresets" class="chips">
+                    <button type="button" class="chip" data-value="25">25%</button>
+                    <button type="button" class="chip" data-value="50">50%</button>
+                    <button type="button" class="chip" data-value="75">75%</button>
+                    <button type="button" class="chip" data-value="100">Ensinada</button>
+                  </div>
+                </div>
+                <p id="runEstimate" class="estimate"></p>
+                <p id="runHint" class="hint"></p>
+                <button id="runStartBtn" class="btn btn-success btn-xl" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor" /></svg>
+                  <span class="label">Iniciar execução</span>
+                </button>
+              </div>
+              <div id="runActive" hidden>
+                <div class="run-live">
+                  <div id="runRing" class="ring" style="--progress:0">
+                    <div><span id="runRep" class="big-number">1</span><small id="runRepTotal">de 5</small></div>
+                  </div>
+                  <div class="run-info">
+                    <strong id="runPhase">Em movimento</strong>
+                    <span class="muted">Ciclo atual</span>
+                    <div class="progress"><div id="runCycleBar"></div></div>
+                    <span id="runRemaining" class="muted"></span>
+                  </div>
+                </div>
+                <button id="runStopBtn" class="btn btn-secondary btn-xl" type="button">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" /></svg>
+                  <span class="label">Parar execução</span>
+                </button>
+                <p class="hint">O motor mantém a posição. Para soltar o pé imediatamente, use <strong>Emergência</strong>.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================= -->
+    <!-- TÉCNICO                                                           -->
+    <!-- ================================================================= -->
+    <section id="tab-tech" class="panel" role="tabpanel" hidden>
+      <div class="tech-grid">
+        <div class="card">
+          <h2>Conexão</h2>
+          <dl class="kv">
+            <div><dt>Transporte</dt><dd id="techTransport">—</dd></div>
+            <div><dt>Firmware</dt><dd id="techFirmware">—</dd></div>
+            <div><dt>Neutro (0°)</dt><dd id="techNeutral">—</dd></div>
+          </dl>
+          <div class="row">
+            <button id="pingBtn" class="btn btn-secondary" type="button">Testar motor (ping)</button>
+            <button id="refreshBtn" class="btn btn-secondary" type="button">Atualizar dados</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Telemetria do servo</h2>
+          <dl class="kv kv-grid">
+            <div><dt>Posição</dt><dd data-tel="position">—</dd></div>
+            <div><dt>Alvo</dt><dd data-tel="goal">—</dd></div>
+            <div><dt>Erro</dt><dd data-tel="error">—</dd></div>
+            <div><dt>Velocidade</dt><dd data-tel="speed">—</dd></div>
+            <div><dt>Carga</dt><dd data-tel="load">—</dd></div>
+            <div><dt>Tensão</dt><dd data-tel="voltage">—</dd></div>
+            <div><dt>Temperatura</dt><dd data-tel="temp">—</dd></div>
+            <div><dt>Status</dt><dd data-tel="status">—</dd></div>
+            <div><dt>Torque</dt><dd data-tel="torque">—</dd></div>
+            <div><dt>Trajetória</dt><dd data-tel="samples">—</dd></div>
+          </dl>
+        </div>
+
+        <div class="card">
+          <h2>Calibração</h2>
+          <p class="hint">Coloque o pé em posição neutra (pé a 90° da perna) e defina como 0°. Os ângulos da tela
+            de sessão passam a ser medidos a partir dela.</p>
+          <div class="row">
+            <button id="zeroBtn" class="btn btn-primary" type="button">Definir posição atual como 0°</button>
+          </div>
+          <label class="switch">
+            <input id="invertToggle" type="checkbox">
+            <span>Inverter sentido (dorsiflexão ↔ plantiflexão)</span>
+          </label>
+        </div>
+
+        <div class="card">
+          <h2>Controle manual</h2>
+          <form id="moveForm" class="row">
+            <label class="inline">Mover servo para
+              <input id="moveInput" type="number" inputmode="decimal" min="0" max="360" step="0.5" value="180"> °
+            </label>
+            <button class="btn btn-secondary" type="submit">Mover</button>
+          </form>
+          <div class="row">
+            <button id="torqueOffBtn" class="btn btn-secondary" type="button">Desligar torque</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Movimento salvo</h2>
+          <div class="row">
+            <button id="exportBtn" class="btn btn-secondary" type="button">Exportar CSV</button>
+            <label class="btn btn-secondary file-btn">Importar CSV
+              <input id="importInput" type="file" accept=".csv,text/csv" hidden>
+            </label>
+            <button id="clearBtn" class="btn btn-danger-ghost" type="button">Apagar da órtese</button>
+          </div>
+        </div>
+
+        <div class="card card-wide">
+          <div class="card-head">
+            <h2>Console serial</h2>
+            <div class="row compact">
+              <label class="switch small"><input id="telemetryToggle" type="checkbox"><span>Telemetria</span></label>
+              <button id="consoleClear" class="btn btn-ghost small" type="button">Limpar</button>
+            </div>
+          </div>
+          <div id="console" class="console"></div>
+          <form id="consoleForm" class="row">
+            <input id="consoleInput" class="console-input" placeholder="Comando (h = ajuda)" autocomplete="off" autocapitalize="off">
+            <button class="btn btn-secondary" type="submit">Enviar</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <button id="stopBtn" class="estop" type="button" hidden aria-label="Parada de emergência: para e solta o motor">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z" /><path d="M8 12h8" /></svg>
+    <span>Emergência</span>
+  </button>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <dialog id="confirmDialog">
+    <form method="dialog">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmText"></p>
+      <div class="row end">
+        <button value="cancel" class="btn btn-ghost">Cancelar</button>
+        <button id="confirmOk" value="ok" class="btn btn-primary">Confirmar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
