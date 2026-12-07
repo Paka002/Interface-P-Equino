@@ -13,12 +13,13 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
 
     /**
-     * @brief Registra o plugin UsbSerialPlugin antes de iniciar o Capacitor.
+     * @brief Registra os plugins UsbSerialPlugin e FileSaverPlugin antes de iniciar o Capacitor.
      * @param savedInstanceState Estado salvo da atividade, se houver.
      */
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(UsbSerialPlugin.class);
+        registerPlugin(FileSaverPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }
