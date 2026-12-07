@@ -1,5 +1,15 @@
-// Service worker: permite abrir o app sem internet depois da primeira visita.
+/**
+ * @file sw.js
+ * @brief Service worker: permite abrir o app sem internet depois da primeira visita.
+ *
+ * Busca sempre a versão da rede primeiro, para pegar atualizações, e guarda
+ * uma cópia; sem internet, entrega a cópia guardada. Só é registrado na
+ * versão web: no app Android os arquivos já vêm dentro do APK.
+ */
+
+/** Nome do cache; trocar o número descarta as cópias antigas. */
 const CACHE = "ortese-v1";
+/** Arquivos guardados na instalação, para o app abrir offline. */
 const FILES = [
   "./",
   "index.html",
@@ -23,7 +33,6 @@ self.addEventListener("activate", (event) => {
   self.clients.claim();
 });
 
-// Rede primeiro (para pegar atualizações); cache quando estiver offline.
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   event.respondWith(
