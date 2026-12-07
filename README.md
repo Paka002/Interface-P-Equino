@@ -146,6 +146,15 @@ desenhada em volta do pé. Confira se aparece **Salvo na órtese**.
 3. Acompanhe a repetição atual, o progresso e o tempo restante.
    **Parar execução** interrompe, e o motor segura a posição.
 
+### Leituras salvas
+
+Cada ensino e cada execução ficam registrados no aparelho: ângulo, alvo, carga,
+tensão e temperatura do motor, 4 vezes por segundo, mais o resultado
+(concluída, interrompida, emergência). A lista fica na aba **Técnico →
+Leituras salvas**, com as 40 sessões mais recentes. **Salvar CSV** exporta uma
+sessão, e **Salvar todas** junta todas num arquivo. No APK, os arquivos vão
+para `Download/Ortese`. Nenhum dado do paciente é guardado (LGPD).
+
 ### Emergência
 
 O botão vermelho **EMERGÊNCIA** fica sempre visível. Ele para qualquer
@@ -167,9 +176,10 @@ gravação ou execução e **desliga o torque**: o pé fica livre na hora.
 ├── app/                    App web (PWA): HTML, CSS e JS sem build
 │   ├── js/protocol.js      Protocolo do firmware e conversão para graus
 │   ├── js/transport.js     Conexão: Web Serial, WebUSB, Android e simulador
+│   ├── js/readings.js      Leituras salvas de cada sessão e exportação CSV
 │   └── js/app.js           Telas e interação
 ├── android-app/            Projeto Capacitor que gera o APK a partir de app/
-│   └── android/.../UsbSerialPlugin.java   Plugin USB nativo
+│   └── android/.../        Plugins nativos: UsbSerialPlugin (USB) e FileSaverPlugin (arquivos)
 ├── desktop/                Interface Python/Tkinter de engenharia
 ├── docs/img/               Imagens do README
 ├── tools/doxygen/          Filtros, tema e cabeçalho da documentação Doxygen
@@ -357,6 +367,7 @@ build**. Detalhes em [`app/README.md`](app/README.md).
 |---|---|
 | `js/protocol.js` | `OrthosisDevice`: envia comandos, interpreta `@T`/`@I`/`@E`/`@D` e converte passos em graus. |
 | `js/transport.js` | Como os bytes chegam: `WebSerialTransport`, `WebUsbCdcTransport`, `NativeSerialTransport` (APK) e `SimulatedTransport` (demonstração). |
+| `js/readings.js` | `ReadingsLog`: guarda a telemetria de cada sessão no `localStorage` e monta os CSV; `saveTextFile()` salva arquivos no APK ou no navegador. |
 | `js/app.js` | Telas, retorno visual (pé, faixa, gráfico) e botões. |
 | `sw.js` | Service worker: deixa o app abrir sem internet depois da primeira visita. |
 
@@ -375,7 +386,8 @@ publicado no GitHub Pages ou o APK.
 
 O APK empacota a mesma pasta `app/` com o [Capacitor](https://capacitorjs.com)
 e troca a conexão do navegador por um plugin USB nativo (`UsbSerialPlugin`,
-baseado na biblioteca usb-serial-for-android). Vantagens: não depende da versão
+baseado na biblioteca usb-serial-for-android). O plugin `FileSaverPlugin` salva
+os CSV em `Download/Ortese`, já que o WebView não faz downloads. Vantagens: não depende da versão
 do Chrome, abre sozinho ao plugar a órtese e não pede permissão toda vez.
 
 ```sh
@@ -547,7 +559,8 @@ Uma mudança no protocolo precisa ser feita nos dois lados (firmware e
 | O movimento aparece invertido no app | Sentido de montagem do servo | Aba Técnico → **Inverter sentido**. |
 | 0° não corresponde ao pé a 90° | Posição neutra não calibrada | Aba Técnico → **Definir posição atual como 0°**. |
 | A execução é cancelada na ida ao início | O servo não chegou ao ponto em 15 s | Verifique a carga, a fixação e a fonte. |
-| Exportar CSV não salva no APK | Limitação conhecida do WebView | Use o app no navegador do computador para exportar. |
+| "Nenhum movimento ensinado" depois de ensinar, ou o pé "salta" na tela | Linhas da serial cortadas (versões antigas do APK) | Atualize o APK. Linhas corrompidas agora são descartadas e a trajetória é pedida de novo; se ainda falhar, troque o cabo. |
+| Não acho o CSV exportado no celular | Pasta do Android | Android 10+: `Download/Ortese`. Android 8–9: `Android/data/br.ortese.ativa/files/Documents`. |
 | `pio run` falha com caminho `C:/Users/...` | `build_dir` do Windows no `platformio.ini` | `PLATFORMIO_BUILD_DIR=/tmp/pio-build pio run`. |
 
 ## Segurança
@@ -570,6 +583,7 @@ Uma mudança no protocolo precisa ser feita nos dois lados (firmware e
 - App web (PWA) com fluxo clínico em três passos, retorno visual e modo
   demonstração.
 - APK Android com USB nativo e conexão automática.
+- Leituras de cada sessão salvas no aparelho, com exportação em CSV.
 - Documentação Doxygen de todo o código, publicada pelo GitHub Actions.
 
 **Falta validar:**
@@ -578,6 +592,5 @@ Uma mudança no protocolo precisa ser feita nos dois lados (firmware e
 - O APK em celulares reais, com a órtese.
 
 **Ideias:**
-- Exportar CSV no APK (plugin de compartilhamento de arquivos).
 - Vários movimentos salvos por paciente.
 - APK *release* assinado para distribuição.
