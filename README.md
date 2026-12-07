@@ -172,7 +172,7 @@ gravação ou execução e **desliga o torque**: o pé fica livre na hora.
 │   └── android/.../UsbSerialPlugin.java   Plugin USB nativo
 ├── desktop/                Interface Python/Tkinter de engenharia
 ├── docs/img/               Imagens do README
-├── tools/doxygen/          Filtros do Doxygen para JavaScript, Python e Markdown
+├── tools/doxygen/          Filtros, tema e cabeçalho da documentação Doxygen
 ├── .github/workflows/      Publicação do app e da documentação no Pages
 ├── Doxyfile                Configuração da documentação do código
 └── platformio.ini          Configuração do firmware
@@ -470,6 +470,7 @@ como página inicial.
 
   ```sh
   sudo apt install doxygen graphviz   # uma vez (python3 também é necessário)
+  git submodule update --init         # baixa o tema (uma vez por clone)
   doxygen                             # na raiz do repositório
   xdg-open docs/html/index.html
   ```
@@ -481,6 +482,13 @@ números de linha. Já [`tools/doxygen/md_filter.py`](tools/doxygen/md_filter.py
 cria os identificadores dos títulos para os links dos README, e
 [`tools/doxygen/py_filter.py`](tools/doxygen/py_filter.py) esconde os atributos
 `self.x` da interface Tkinter. A saída (`docs/html/`) não é versionada.
+
+A aparência usa o tema [doxygen-awesome-css](https://jothepro.github.io/doxygen-awesome-css/)
+(submódulo em `tools/doxygen/doxygen-awesome-css`), com modo escuro, botão de
+copiar código e índice interativo. As cores ficam em
+[`tools/doxygen/theme.css`](tools/doxygen/theme.css), e
+[`tools/doxygen/header.html`](tools/doxygen/header.html) carrega o tema e o
+[mermaid](https://mermaid.js.org), que desenha os diagramas dos README.
 
 Ao documentar código novo, use `/** @brief ... @param ... @return ... */` antes
 de cada classe, método e função. O Doxygen avisa o que ficou sem documentação,
