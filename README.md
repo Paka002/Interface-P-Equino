@@ -172,7 +172,7 @@ gravação ou execução e **desliga o torque**: o pé fica livre na hora.
 │   └── android/.../UsbSerialPlugin.java   Plugin USB nativo
 ├── desktop/                Interface Python/Tkinter de engenharia
 ├── docs/img/               Imagens do README
-├── tools/doxygen/          Filtros do Doxygen para JavaScript e Markdown
+├── tools/doxygen/          Filtros do Doxygen para JavaScript, Python e Markdown
 ├── .github/workflows/      Publicação do app e da documentação no Pages
 ├── Doxyfile                Configuração da documentação do código
 └── platformio.ini          Configuração do firmware
@@ -460,7 +460,7 @@ velocidade), `PLAY_DONE`, `PLAY_ERROR` e `CONFIG`.
 ## Documentação do código (Doxygen)
 
 Todo o código tem comentários no padrão Doxygen: firmware (C++), app
-(JavaScript) e plugin Android (Java). A documentação gerada inclui diagramas de
+(JavaScript), plugin Android (Java) e interface desktop (Python). A documentação gerada inclui diagramas de
 classes, de colaboração e de includes, o código-fonte navegável e este README
 como página inicial.
 
@@ -478,8 +478,9 @@ O Doxygen não lê JavaScript moderno. Por isso,
 [`tools/doxygen/js_filter.py`](tools/doxygen/js_filter.py) converte cada `.js`
 em declarações no estilo C++ antes da leitura, mantendo os comentários e os
 números de linha. Já [`tools/doxygen/md_filter.py`](tools/doxygen/md_filter.py)
-cria os identificadores dos títulos para os links dos README. A saída
-(`docs/html/`) não é versionada.
+cria os identificadores dos títulos para os links dos README, e
+[`tools/doxygen/py_filter.py`](tools/doxygen/py_filter.py) esconde os atributos
+`self.x` da interface Tkinter. A saída (`docs/html/`) não é versionada.
 
 Ao documentar código novo, use `/** @brief ... @param ... @return ... */` antes
 de cada classe, método e função. O Doxygen avisa o que ficou sem documentação,
