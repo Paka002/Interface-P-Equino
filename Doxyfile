@@ -21,6 +21,7 @@ FILE_PATTERNS          = *.h *.cpp *.js *.java *.md
 RECURSIVE              = YES
 USE_MDFILE_AS_MAINPAGE = ./README.md
 MARKDOWN_SUPPORT       = YES
+IMAGE_PATH             = docs/img
 
 # O Doxygen não lê JavaScript moderno: o filtro converte cada .js em
 # declarações no estilo C++ (mesmas linhas). O filtro de Markdown cria os
