@@ -8,8 +8,8 @@
  * 2. **Revisar**: amplitude, duração e gráfico do movimento salvo na órtese.
  * 3. **Executar**: repetições e velocidade, com progresso e botão de parada.
  *
- * A aba **Técnico** reúne calibração, telemetria do servo, console serial e
- * importação/exportação em CSV.
+ * A aba **Técnico** reúne calibração, telemetria do servo, console serial,
+ * importação/exportação em CSV e as leituras salvas de cada sessão (readings.js).
  *
  * O estado da tela vem sempre da telemetria da órtese (deriveMode()); a
  * comunicação fica em OrthosisDevice e nos transportes de transport.js.
@@ -21,9 +21,12 @@ import {
   WebUsbCdcTransport,
   SimulatedTransport,
 } from "./transport.js";
+import { ReadingsLog, saveTextFile } from "./readings.js";
 
 /** Órtese conectada (ou o simulador do modo demonstração). */
 const device = new OrthosisDevice();
+/** Leituras do motor de cada sessão de ensino e execução, salvas no aparelho. */
+const readings = new ReadingsLog();
 /**
  * @brief Atalho para `document.querySelector`.
  * @param selector Seletor CSS.
@@ -322,6 +325,7 @@ function updateMode() {
   for (const [key, state] of Object.entries(stepState)) $(`#step-${key}`).dataset.state = state;
 
   if (previous !== ui.mode) {
+    trackReadings(previous, ui.mode);
     if (ui.mode === "teaching") ui.liveRecording = [];
     if (ui.mode === "positioning" && previous !== "running") ui.livePlayback = [];
     renderReview();
@@ -353,6 +357,16 @@ device.addEventListener("telemetry", ({ detail: t }) => {
     $("#teachRemaining").textContent = `máx. ${fmtClock(MAX_RECORDING_MS - elapsed)} restantes`;
   }
   if (ui.mode === "running" || ui.mode === "positioning") renderRunProgress(t);
+  if (readings.active && t.servoOk) {
+    readings.add({
+      angle,
+      goal: t.playing ? device.angleOf(t.goalTicks) : null,
+      load: t.loadPercent,
+      voltage: t.voltage,
+      temp: t.temp,
+      repetition: t.repetition,
+    });
+  }
 
   // Avisos de segurança do motor
   const warnings = [];
@@ -405,6 +419,7 @@ device.addEventListener("play-sample", ({ detail }) => {
 });
 
 device.addEventListener("event", ({ detail }) => {
+  readings.event(detail.name, detail.value);
   switch (detail.name) {
     case "REC_START":
       toast("Motor solto. Mova o pé do paciente.", "info");
@@ -808,21 +823,104 @@ function scheduleConsole() {
 device.addEventListener("log", ({ detail }) => appendConsole(detail.text, detail.kind));
 device.addEventListener("sent", ({ detail }) => appendConsole("> " + detail, "tx"));
 
-/**
- * @brief Baixa o movimento salvo como CSV (`tempo_ms,ticks_continuos,angulo_graus`).
- * @note Ainda não funciona dentro do app Android.
- */
-function exportCsv() {
+/** @brief Salva o movimento da órtese como CSV (`tempo_ms,ticks_continuos,angulo_graus`). */
+async function exportCsv() {
   if (device.trajectory.length < 2) return toast("Não há movimento para exportar.", "warning");
   const rows = ["tempo_ms,ticks_continuos,angulo_graus"];
   const angles = device.anglesOf(device.trajectory.map((s) => s.ticks));
   device.trajectory.forEach((s, i) => rows.push(`${s.t},${s.ticks},${angles[i].toFixed(2)}`));
-  const blob = new Blob([rows.join("\n") + "\n"], { type: "text/csv" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `movimento_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  await saveFile(`movimento_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.csv`, rows.join("\n") + "\n");
+}
+
+/**
+ * @brief Salva um arquivo e avisa onde ele ficou.
+ * @param name Nome do arquivo.
+ * @param text Conteúdo.
+ */
+async function saveFile(name, text) {
+  try {
+    const location = await saveTextFile(name, text);
+    toast(`Arquivo salvo: ${location}`, "success", 6000);
+  } catch (error) {
+    toast(error.message || "Não foi possível salvar o arquivo.", "error", 6000);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Leituras salvas
+// ---------------------------------------------------------------------------
+/** Nomes dos eventos mostrados no resumo de cada sessão. */
+const SESSION_RESULTS = {
+  REC_STOP: "concluído",
+  PLAY_DONE: "concluída",
+  PLAY_STOP: "interrompida",
+  ESTOP: "parada de emergência",
+  PLAY_ERROR: "erro",
+  REC_ERROR: "erro",
+};
+
+/**
+ * @brief Abre ou fecha a sessão de leituras quando o modo muda.
+ *
+ * Ensinar abre uma sessão de ensino; posicionar/executar, uma de execução.
+ * Voltar a ficar parado (ou desconectar) salva a sessão.
+ * @param previous Modo anterior.
+ * @param mode Modo novo.
+ */
+function trackReadings(previous, mode) {
+  const isRun = (m) => m === "positioning" || m === "running";
+  if (mode === "teaching") {
+    readings.start("teach");
+  } else if (isRun(mode) && !isRun(previous)) {
+    readings.start("run", { repeticoes: ui.repetitions, velocidade_pct: ui.speed });
+  } else if (!isRun(mode) && readings.active) {
+    if (readings.finish()) renderReadings();
+  }
+}
+
+/** Mostra a lista de sessões salvas na aba Técnico. */
+function renderReadings() {
+  const list = $("#readingsList");
+  list.replaceChildren();
+  $("#readingsEmpty").hidden = readings.sessions.length > 0;
+  $("#readingsExportAll").disabled = readings.sessions.length === 0;
+  $("#readingsClear").disabled = readings.sessions.length === 0;
+  for (const session of readings.sessions) {
+    const angles = session.samples.map((sample) => sample[1]).filter(Number.isFinite);
+    const result = session.events.map(([, name]) => SESSION_RESULTS[name]).filter(Boolean).pop();
+    const date = new Date(session.startedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+    const parts = [
+      fmtClock(session.endedAt - session.startedAt),
+      angles.length ? `${fmtAngle(Math.min(...angles))} a ${fmtAngle(Math.max(...angles))}` : null,
+      session.kind === "run" && session.settings.repeticoes ? `${session.settings.repeticoes} rep.` : null,
+      result,
+    ].filter(Boolean);
+
+    const item = document.createElement("li");
+    const text = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = `${session.kind === "teach" ? "Ensino" : "Execução"} · ${date}`;
+    const detail = document.createElement("span");
+    detail.className = "hint";
+    detail.textContent = parts.join(" · ");
+    text.append(title, detail);
+    const save = document.createElement("button");
+    save.type = "button";
+    save.className = "btn btn-secondary small";
+    save.textContent = "Salvar CSV";
+    save.addEventListener("click", () => saveFile(readings.fileName(session), readings.toCsv(session)));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn btn-ghost small";
+    remove.textContent = "Apagar";
+    remove.setAttribute("aria-label", `Apagar ${title.textContent}`);
+    remove.addEventListener("click", () => {
+      readings.remove(session.id);
+      renderReadings();
+    });
+    item.append(text, save, remove);
+    list.append(item);
+  }
 }
 
 /**
@@ -941,6 +1039,13 @@ function bind() {
     device.requestTrajectory();
   });
   $("#exportBtn").addEventListener("click", exportCsv);
+  $("#readingsExportAll").addEventListener("click", () => saveFile(readings.allFileName(), readings.allToCsv()));
+  $("#readingsClear").addEventListener("click", async () => {
+    if (await confirmDialog("Apagar leituras", "Apagar todas as leituras salvas neste aparelho?", "Apagar", "danger")) {
+      readings.clear();
+      renderReadings();
+    }
+  });
   $("#importInput").addEventListener("change", (event) => {
     const [file] = event.target.files;
     if (file) importCsv(file);
@@ -975,6 +1080,7 @@ function checkSupport() {
 bind();
 checkSupport();
 renderSettings();
+renderReadings();
 updateMode();
 autoConnect();
 
