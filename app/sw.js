@@ -35,6 +35,8 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  // A documentação do código (/docs/) não faz parte do app: não vai para o cache.
+  if (new URL(event.request.url).pathname.includes("/docs/")) return;
   event.respondWith(
     fetch(event.request)
       .then((response) => {
