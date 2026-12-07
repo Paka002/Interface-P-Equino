@@ -59,7 +59,11 @@ def split_top_level(text):
 
 
 def clean_params(text):
-    """Converte a lista de parâmetros JS em algo legível pelo Doxygen."""
+    """Converte a lista de parâmetros JS em parâmetros C++ do tipo ``var``.
+
+    Sem um tipo, o Doxygen tomaria o nome do parâmetro por um tipo e não
+    encontraria os ``@param``.
+    """
     params = []
     for raw in split_top_level(" ".join(text.split())):
         name, _, default = raw.partition("=")
@@ -71,14 +75,37 @@ def clean_params(text):
         elif name.startswith("..."):
             name = name[3:] + "..."
         if default and SIMPLE_VALUE_RE.match(default):
-            params.append(f"{name} = {default}")
+            params.append(f"var {name} = {default}")
         else:
-            params.append(name)
+            params.append(f"var {name}")
     return ", ".join(params)
 
 
-def declaration(header, opens_block):
-    """Traduz o cabeçalho de uma declaração JS para C++ (ou ``None``)."""
+def function_decl(name, params, is_async=False, is_static=False, accessor=None, returns=False):
+    """Declaração C++ de uma função ou método.
+
+    O tipo de retorno vem do comentário: ``var`` (ou ``Promise``, se for
+    ``async``) quando ele documenta ``@return``, senão ``void`` (``async void``).
+    """
+    if name == "constructor":
+        return f"constructor({clean_params(params)});"
+    words = ["static"] if is_static else []
+    if accessor:
+        words.append(accessor)
+    if is_async:
+        words += ["async", "Promise" if returns else "void"]
+    else:
+        words.append("var" if returns else "void")
+    return " ".join(words + [f"{name}({clean_params(params)});"])
+
+
+def declaration(header, opens_block, returns=False):
+    """Traduz o cabeçalho de uma declaração JS para C++ (ou ``None``).
+
+    @param header Texto da declaração até ``{`` ou ``;``.
+    @param opens_block Se a declaração abre um bloco (classe ou corpo de função).
+    @param returns Se o comentário de documentação descreve um valor de retorno.
+    """
     header = " ".join(header.split())
     if not header:
         return None
@@ -94,13 +121,12 @@ def declaration(header, opens_block):
     match = ARROW_RE.match(header)
     if match and opens_block:
         name, is_async, params, single = match.groups()
-        return f"{'async' if is_async else 'function'} {name}({clean_params(params or single or '')});"
+        return function_decl(name, params or single or "", is_async=bool(is_async), returns=returns)
 
     match = FUNCTION_RE.match(header)
     if match and opens_block:
         is_static, is_async, accessor, name, params = match.groups()
-        words = [w for w in (is_static, is_async or ("function" if "function" in header else None), accessor) if w]
-        return " ".join(words + [f"{name}({clean_params(params)});"])
+        return function_decl(name, params, bool(is_async), bool(is_static), accessor, returns or accessor == "get")
 
     match = VARIABLE_RE.match(header)
     if match:
@@ -108,8 +134,8 @@ def declaration(header, opens_block):
         if value and "=>" in value and not opens_block:
             arrow = re.match(rf"^(async\s+)?(?:\((.*)\)|({IDENT}))\s*=>", value, re.S)
             if arrow:
-                return f"{'async' if arrow.group(1) else 'function'} {name}({clean_params(arrow.group(2) or arrow.group(3) or '')});"
-        words = [w for w in (is_static, keyword or ("" if is_static else None)) if w]
+                return function_decl(name, arrow.group(2) or arrow.group(3) or "", bool(arrow.group(1)), returns=returns)
+        words = [w for w in (is_static, keyword) if w]
         shown = f" = {value.strip()}" if value and SIMPLE_VALUE_RE.match(value.strip()) else ""
         if keyword or is_static:
             return " ".join(words + [f"{name}{shown};"])
@@ -131,6 +157,7 @@ class Filter:
         self.nesting = 0  # parênteses/colchetes/chaves abertos dentro do cabeçalho
         self.last_sig = ""
         self.last_word = ""
+        self.last_doc = ""  # último comentário de documentação no nível de declaração
 
     # -- saída -----------------------------------------------------------
     def at_declaration_level(self):
@@ -149,7 +176,9 @@ class Filter:
         self.emit_blank(text)
 
     def finish_header(self, opens_block):
-        decl = declaration(self.header, opens_block) if self.header_start is not None else None
+        returns = re.search(r"[@\\]returns?\b", self.last_doc) is not None
+        decl = declaration(self.header, opens_block, returns) if self.header_start is not None else None
+        self.last_doc = ""
         if decl:
             # Escreve a declaração na linha onde o cabeçalho começou.
             chunk = self.out[self.header_start]
@@ -187,6 +216,7 @@ class Filter:
     def comment(self, text, doc):
         if doc and self.at_declaration_level() and self.header_start is None:
             self.out.append(text)
+            self.last_doc = text
         else:
             self.emit_blank(text)
 
