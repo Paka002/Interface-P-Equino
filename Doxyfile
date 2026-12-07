@@ -1,11 +1,11 @@
 # Configuração do Doxygen para o firmware da órtese.
-# Gerar:  doxygen            (resultado em docs/doxygen/html/index.html)
+# Gerar:  doxygen            (resultado em docs/html/index.html)
 # Opções não listadas aqui usam o padrão do Doxygen.
 
 PROJECT_NAME           = "Órtese Ativa — Firmware"
 PROJECT_BRIEF          = "ESP32-S3 + servo STS3250: ensinar e reproduzir movimentos do tornozelo"
 PROJECT_NUMBER         = 2.0.0
-OUTPUT_DIRECTORY       = docs/doxygen
+OUTPUT_DIRECTORY       = docs
 OUTPUT_LANGUAGE        = Brazilian
 INPUT_ENCODING         = UTF-8
 

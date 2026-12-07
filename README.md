@@ -213,11 +213,11 @@ gerar o HTML com diagramas de classes:
 ```sh
 sudo apt install doxygen graphviz   # uma vez
 doxygen                             # na raiz do repositório
-xdg-open docs/doxygen/html/index.html
+xdg-open docs/html/index.html
 ```
 
 Este README é a página inicial da documentação gerada. A saída
-(`docs/doxygen/`) não é versionada.
+(`docs/html/`) não é versionada.
 
 ## Segurança e estado atual
 

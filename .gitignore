@@ -7,4 +7,4 @@ desktop/diagnosticos/
 apresentacao
 __pycache__/
 android-app/node_modules/
-docs/doxygen/
+docs/html/
