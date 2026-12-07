@@ -1,5 +1,6 @@
 # Configuração do Doxygen para todo o projeto da órtese: firmware (C++),
-# aplicativo (JavaScript) e plugin USB do app Android (Java).
+# aplicativo (JavaScript), plugin USB do app Android (Java) e interface
+# desktop (Python).
 # Gerar:  doxygen            (resultado em docs/html/index.html)
 # Requer: doxygen, graphviz e python3 (filtros em tools/doxygen/).
 # Opções não listadas aqui usam o padrão do Doxygen.
@@ -16,8 +17,11 @@ INPUT                  = README.md \
                          include src \
                          app/README.md app/js app/sw.js \
                          android-app/README.md \
-                         android-app/android/app/src/main/java
-FILE_PATTERNS          = *.h *.cpp *.js *.java *.md
+                         android-app/android/app/src/main/java \
+                         desktop/README.md desktop/servo_interface.py
+FILE_PATTERNS          = *.h *.cpp *.js *.java *.py *.md
+# Lê comandos Doxygen (@brief, @param...) dentro das docstrings do Python.
+PYTHON_DOCSTRING       = NO
 RECURSIVE              = YES
 USE_MDFILE_AS_MAINPAGE = ./README.md
 MARKDOWN_SUPPORT       = YES
@@ -25,10 +29,12 @@ IMAGE_PATH             = docs/img
 
 # O Doxygen não lê JavaScript moderno: o filtro converte cada .js em
 # declarações no estilo C++ (mesmas linhas). O filtro de Markdown cria os
-# identificadores dos títulos para os links do índice dos README.
+# identificadores dos títulos para os links do índice dos README, e o de
+# Python esconde os atributos self.x (widgets da interface Tkinter).
 EXTENSION_MAPPING      = js=C++
 FILTER_PATTERNS        = "*.js=python3 tools/doxygen/js_filter.py" \
-                         "*.md=python3 tools/doxygen/md_filter.py"
+                         "*.md=python3 tools/doxygen/md_filter.py" \
+                         "*.py=python3 tools/doxygen/py_filter.py"
 FILTER_SOURCE_FILES    = NO
 
 # Extração
