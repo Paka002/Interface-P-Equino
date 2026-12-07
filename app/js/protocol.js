@@ -179,10 +179,6 @@ export class OrthosisDevice extends EventTarget {
   }
 
   /**
-   * @brief Substitui a trajetória da órtese (comandos `u`, pontos e `fim`).
-   * @param samples Lista `[{t, ticks}]`, com tempo em ms e posição contínua em passos.
-   */
-  /**
    * @brief Pede a trajetória salva (comando `d`).
    * @param retry `true` quando é uma nova tentativa depois de um CSV incompleto.
    */
@@ -191,6 +187,10 @@ export class OrthosisDevice extends EventTarget {
     this.send("d");
   }
 
+  /**
+   * @brief Substitui a trajetória da órtese (comandos `u`, pontos e `fim`).
+   * @param samples Lista `[{t, ticks}]`, com tempo em ms e posição contínua em passos.
+   */
   async uploadTrajectory(samples) {
     await this.send("u");
     for (const sample of samples) await this.send(`${Math.round(sample.t)},${Math.round(sample.ticks)}`);
