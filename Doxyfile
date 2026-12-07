@@ -1,20 +1,34 @@
-# Configuração do Doxygen para o firmware da órtese.
+# Configuração do Doxygen para todo o projeto da órtese: firmware (C++),
+# aplicativo (JavaScript) e plugin USB do app Android (Java).
 # Gerar:  doxygen            (resultado em docs/html/index.html)
+# Requer: doxygen, graphviz e python3 (filtros em tools/doxygen/).
 # Opções não listadas aqui usam o padrão do Doxygen.
 
-PROJECT_NAME           = "Órtese Ativa — Firmware"
-PROJECT_BRIEF          = "ESP32-S3 + servo STS3250: ensinar e reproduzir movimentos do tornozelo"
+PROJECT_NAME           = "Órtese Ativa"
+PROJECT_BRIEF          = "Firmware ESP32-S3 + STS3250 e aplicativo para ensinar e reproduzir movimentos do tornozelo"
 PROJECT_NUMBER         = 2.0.0
 OUTPUT_DIRECTORY       = docs
 OUTPUT_LANGUAGE        = Brazilian
 INPUT_ENCODING         = UTF-8
 
-# Fontes do firmware e o README como página inicial.
-INPUT                  = README.md include src
-FILE_PATTERNS          = *.h *.cpp *.md
+# Fontes e READMEs; o README da raiz é a página inicial.
+INPUT                  = README.md \
+                         include src \
+                         app/README.md app/js app/sw.js \
+                         android-app/README.md \
+                         android-app/android/app/src/main/java
+FILE_PATTERNS          = *.h *.cpp *.js *.java *.md
 RECURSIVE              = YES
-USE_MDFILE_AS_MAINPAGE = README.md
+USE_MDFILE_AS_MAINPAGE = ./README.md
 MARKDOWN_SUPPORT       = YES
+
+# O Doxygen não lê JavaScript moderno: o filtro converte cada .js em
+# declarações no estilo C++ (mesmas linhas). O filtro de Markdown cria os
+# identificadores dos títulos para os links do índice dos README.
+EXTENSION_MAPPING      = js=C++
+FILTER_PATTERNS        = "*.js=python3 tools/doxygen/js_filter.py" \
+                         "*.md=python3 tools/doxygen/md_filter.py"
+FILTER_SOURCE_FILES    = NO
 
 # Extração
 EXTRACT_ALL            = NO
