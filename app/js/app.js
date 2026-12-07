@@ -384,6 +384,10 @@ device.addEventListener("trajectory", () => {
   updateMode();
 });
 
+device.addEventListener("dump-failed", () => {
+  toast("Não foi possível ler o movimento salvo na órtese. Verifique o cabo e reconecte.", "error", 7000);
+});
+
 device.addEventListener("rec-sample", ({ detail }) => {
   ui.liveRecording.push({ t: detail.t, angle: device.angleOf(detail.ticks) });
   scheduleChart();
@@ -407,7 +411,7 @@ device.addEventListener("event", ({ detail }) => {
       break;
     case "REC_STOP":
       if (detail.value < 2) toast("Movimento curto demais; nada foi salvo.", "warning");
-      device.send("d");
+      device.requestTrajectory();
       break;
     case "SAVED":
       toast("Movimento salvo na órtese ✓", "success");
@@ -417,7 +421,7 @@ device.addEventListener("event", ({ detail }) => {
       break;
     case "UPLOAD_DONE":
       toast(`${detail.value} pontos importados`, "success");
-      device.send("d");
+      device.requestTrajectory();
       break;
     case "CLEARED":
       device.trajectory = [];
@@ -934,7 +938,7 @@ function bind() {
   });
   $("#refreshBtn").addEventListener("click", () => {
     device.send("info");
-    device.send("d");
+    device.requestTrajectory();
   });
   $("#exportBtn").addEventListener("click", exportCsv);
   $("#importInput").addEventListener("change", (event) => {
