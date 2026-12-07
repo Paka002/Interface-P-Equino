@@ -27,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true  # tema doxygen-awesome-css
 
       - name: Instalar Doxygen e Graphviz
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen graphviz
