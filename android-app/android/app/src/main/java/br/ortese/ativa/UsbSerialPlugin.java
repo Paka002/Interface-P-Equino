@@ -30,29 +30,56 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
- * Porta serial USB (OTG) para o app web.
+ * @brief Plugin Capacitor que dá ao app web acesso à porta serial USB (OTG).
  *
- * Métodos: list(), open({deviceId?}), write({data}), close().
- * Eventos: "data" {data: texto}, "detached", "attached".
+ * Usa a biblioteca usb-serial-for-android. O USB nativo do ESP32-S3
+ * (fabricante 0x303A) é tratado como CDC-ACM quando a biblioteca não o
+ * reconhece sozinha. A porta abre a 115200 baud com DTR e RTS desligados,
+ * para não reiniciar a placa.
+ *
+ * Do lado JavaScript, é usado por `NativeSerialTransport` (app/js/transport.js).
+ *
+ * | Método JS | Parâmetros | Resposta |
+ * |---|---|---|
+ * | `list()` | — | `{devices: [{deviceId, vendorId, productId, name, hasPermission}]}` |
+ * | `open()` | `{deviceId?}` | `{name}` |
+ * | `write()` | `{data}` | — |
+ * | `close()` | — | — |
+ *
+ * | Evento | Dados | Quando |
+ * |---|---|---|
+ * | `data` | `{data}` | texto recebido da placa (UTF-8 já decodificado) |
+ * | `detached` | `{reason?}` | cabo desconectado ou erro de leitura |
+ * | `attached` | — | órtese plugada com o app aberto |
  */
 @CapacitorPlugin(name = "UsbSerial")
 public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.Listener {
 
+    /** Ação da intent que traz a resposta do pedido de permissão de USB. */
     private static final String ACTION_USB_PERMISSION = "br.ortese.ativa.USB_PERMISSION";
+    /** Código de fabricante USB da Espressif (USB nativo do ESP32-S3). */
     private static final int ESPRESSIF_VID = 0x303A;
+    /** Velocidade da porta serial, igual à do firmware. */
     private static final int BAUD_RATE = 115200;
+    /** Tempo máximo de uma escrita na porta, em ms. */
     private static final int WRITE_TIMEOUT_MS = 1000;
 
+    /** Serviço de USB do Android. */
     private UsbManager usbManager;
+    /** Porta aberta, ou `null`. */
     private UsbSerialPort port;
+    /** Thread que lê a porta e chama onNewData(). */
     private SerialInputOutputManager ioManager;
+    /** Chamada de open() esperando a resposta do pedido de permissão. */
     private PluginCall pendingOpenCall;
-    // Bytes de um caractere UTF-8 que chegou partido entre dois pacotes USB.
+    /** Bytes de um caractere UTF-8 que chegou partido entre dois pacotes USB. */
     private ByteBuffer pendingBytes = ByteBuffer.allocate(0);
+    /** Decodificador UTF-8 que troca bytes inválidos em vez de falhar. */
     private final CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPLACE)
         .onUnmappableCharacter(CodingErrorAction.REPLACE);
 
+    /** Recebe a resposta do pedido de permissão e o aviso de cabo desconectado. */
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
@@ -76,6 +103,7 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         }
     };
 
+    /** Obtém o serviço de USB e registra o receptor de permissão e de desconexão. */
     @Override
     public void load() {
         usbManager = (UsbManager) getContext().getSystemService(Context.USB_SERVICE);
@@ -85,6 +113,7 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         ContextCompat.registerReceiver(getContext(), usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
+    /** Fecha a porta e cancela o receptor quando o app é encerrado. */
     @Override
     protected void handleOnDestroy() {
         closePort();
@@ -94,7 +123,12 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         }
     }
 
-    // Ao plugar o cabo, o Android abre o app com esta intent (ver device_filter.xml).
+    /**
+     * @brief Emite `attached` quando a órtese é plugada com o app aberto.
+     *
+     * Ao plugar o cabo, o Android entrega esta intent (veja `res/xml/device_filter.xml`).
+     * @param intent Intent recebida pela atividade.
+     */
     @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
@@ -103,7 +137,10 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         }
     }
 
-    /** Drivers conhecidos + USB nativo do ESP32-S3 tratado como CDC-ACM. */
+    /**
+     * @brief Procura placas USB serial plugadas.
+     * @return Drivers conhecidos; se não houver, o USB nativo do ESP32-S3 tratado como CDC-ACM.
+     */
     private List<UsbSerialDriver> findDrivers() {
         List<UsbSerialDriver> drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager);
         if (!drivers.isEmpty()) return drivers;
@@ -116,6 +153,10 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         return new UsbSerialProber(table).findAllDrivers(usbManager);
     }
 
+    /**
+     * @brief Lista as placas USB serial plugadas.
+     * @param call Chamada do JS; resolve com `{devices: [...]}`.
+     */
     @PluginMethod
     public void list(PluginCall call) {
         JSArray devices = new JSArray();
@@ -134,6 +175,11 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         call.resolve(result);
     }
 
+    /**
+     * @brief Abre a porta serial, pedindo permissão ao usuário se preciso.
+     * @param call Chamada do JS, com `deviceId` opcional (padrão: a primeira placa).
+     *        Rejeita com `NOT_FOUND`, `PERMISSION_DENIED` ou `OPEN_FAILED`.
+     */
     @PluginMethod
     public void open(PluginCall call) {
         if (port != null) {
@@ -157,6 +203,11 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         usbManager.requestPermission(device, permission);
     }
 
+    /**
+     * @brief Escolhe a placa a abrir.
+     * @param deviceId Identificador do Android, ou -1 para a primeira placa.
+     * @return Driver encontrado, ou `null`.
+     */
     private UsbSerialDriver pickDriver(int deviceId) {
         List<UsbSerialDriver> drivers = findDrivers();
         for (UsbSerialDriver driver : drivers) {
@@ -165,6 +216,10 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         return null;
     }
 
+    /**
+     * @brief Abre a porta (já com permissão), configura 115200 8N1 e começa a ler.
+     * @param call Chamada de open() a responder.
+     */
     private void openPort(PluginCall call) {
         UsbSerialDriver driver = pickDriver(call.getInt("deviceId", -1));
         if (driver == null) {
@@ -205,6 +260,11 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         call.resolve(result);
     }
 
+    /**
+     * @brief Envia texto à placa.
+     * @param call Chamada do JS com `data` (texto, enviado em UTF-8).
+     *        Rejeita com `NOT_OPEN` ou `WRITE_FAILED`.
+     */
     @PluginMethod
     public void write(PluginCall call) {
         String data = call.getString("data", "");
@@ -220,12 +280,17 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         }
     }
 
+    /**
+     * @brief Fecha a porta.
+     * @param call Chamada do JS.
+     */
     @PluginMethod
     public void close(PluginCall call) {
         closePort();
         call.resolve();
     }
 
+    /** Para a leitura e fecha a porta, se estiver aberta. */
     private void closePort() {
         if (ioManager != null) {
             ioManager.setListener(null);
@@ -241,6 +306,12 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         }
     }
 
+    /**
+     * @brief Decodifica os bytes recebidos e emite `data` com o texto.
+     *
+     * Um caractere UTF-8 partido entre dois pacotes fica guardado até chegar o resto.
+     * @param data Bytes recebidos da placa.
+     */
     @Override
     public void onNewData(byte[] data) {
         CharBuffer chars;
@@ -258,6 +329,10 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         notifyListeners("data", event);
     }
 
+    /**
+     * @brief Fecha a porta e emite `detached` quando a leitura falha.
+     * @param e Erro de leitura (geralmente o cabo foi desconectado).
+     */
     @Override
     public void onRunError(Exception e) {
         closePort();
