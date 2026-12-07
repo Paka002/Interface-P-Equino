@@ -43,9 +43,9 @@ Para abrir no Android Studio: `npm run open`.
 
 ## Limitações conhecidas
 
-- **Exportar CSV** (aba Técnico) usa download do navegador, que o WebView do
-  Android não suporta. No APK, esse botão ainda não salva o arquivo. Importar
-  CSV funciona.
+- O WebView do Android não faz downloads, então os CSV (movimento e leituras
+  salvas) são gravados pelo plugin nativo `FileSaverPlugin`, em
+  `Download/Ortese` (Android 10+) ou na pasta `Documents` do app (Android 8–9).
 - O APK de *debug* serve para testes. Para distribuir (Play Store ou instalação
   definitiva), é preciso gerar um APK/AAB *release* assinado com uma chave
   própria.

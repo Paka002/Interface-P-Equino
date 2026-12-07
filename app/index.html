@@ -292,6 +292,20 @@
 
         <div class="card card-wide">
           <div class="card-head">
+            <h2>Leituras salvas</h2>
+            <div class="row compact">
+              <button id="readingsExportAll" class="btn btn-secondary small" type="button">Salvar todas (CSV)</button>
+              <button id="readingsClear" class="btn btn-danger-ghost small" type="button">Apagar</button>
+            </div>
+          </div>
+          <p class="hint">Cada ensino e execução guarda neste aparelho o ângulo, o alvo, a carga, a tensão e a
+            temperatura do motor (4 leituras por segundo). Nenhum dado do paciente é salvo.</p>
+          <p id="readingsEmpty" class="hint">Nenhuma sessão registrada ainda.</p>
+          <ul id="readingsList" class="session-list"></ul>
+        </div>
+
+        <div class="card card-wide">
+          <div class="card-head">
             <h2>Console serial</h2>
             <div class="row compact">
               <label class="switch small"><input id="telemetryToggle" type="checkbox"><span>Telemetria</span></label>

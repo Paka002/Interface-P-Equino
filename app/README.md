@@ -22,7 +22,8 @@ visível: ele para tudo e desliga o torque, deixando o pé livre.
 
 **Técnico**: telemetria do servo, calibração da posição neutra (0°) e do sentido,
 movimento manual por ângulo, ping, desligar torque, exportar/importar CSV, apagar
-o movimento e console serial com envio de comandos.
+o movimento, **leituras salvas** de cada sessão (ângulo, alvo, carga, tensão e
+temperatura, exportáveis em CSV) e console serial com envio de comandos.
 
 **Modo demonstração**: simula a órtese inteira no navegador para treinamento
 e apresentações, sem hardware.

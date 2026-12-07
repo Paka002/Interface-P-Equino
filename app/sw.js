@@ -8,7 +8,7 @@
  */
 
 /** Nome do cache; trocar o número descarta as cópias antigas. */
-const CACHE = "ortese-v1";
+const CACHE = "ortese-v2";
 /** Arquivos guardados na instalação, para o app abrir offline. */
 const FILES = [
   "./",
@@ -16,6 +16,7 @@ const FILES = [
   "css/style.css",
   "js/app.js",
   "js/protocol.js",
+  "js/readings.js",
   "js/transport.js",
   "manifest.webmanifest",
   "icons/icon.svg",

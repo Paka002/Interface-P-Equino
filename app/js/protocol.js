@@ -34,6 +34,16 @@ const INFO_FIELDS = [
 ];
 /** Cabeçalho do CSV que o firmware imprime no comando `d` (dump da trajetória). */
 const CSV_HEADER = "tempo_ms,ticks_brutos,ticks_continuos,angulo_continuo_graus";
+/** Quantidades de campos aceitas na linha `@T`: 18 (firmware 1.x) ou 22 (2.x). */
+const TELEMETRY_LENGTHS = [18, TELEMETRY_FIELDS.length];
+/** Número (inteiro ou decimal, com sinal opcional), para validar linhas recebidas. */
+const NUMBER_RE = /^-?\d+(\.\d+)?$/;
+/** Linha de dados do CSV de `d`: tempo, posição bruta, contínua e graus. */
+const CSV_ROW_RE = /^\d+,\d+,-?\d+,-?\d+(\.\d+)?$/;
+/** Quantas vezes o app pede a trajetória de novo se ela chegar incompleta. */
+const DUMP_RETRIES = 3;
+/** Tempo máximo, em ms, para receber o CSV inteiro depois do cabeçalho. */
+const DUMP_TIMEOUT_MS = 4000;
 
 /**
  * @brief Converte pares `chave=valor` em um objeto com valores numéricos.
@@ -63,6 +73,7 @@ function parseKeyValues(parts) {
  * - `trajectory`: lista `[{t, ticks}]` recebida pelo comando `d`;
  * - `event`: `{name, value, message}` de cada linha `@E`;
  * - `rec-sample`, `play-sample`, `play-aligned`: pontos de diagnóstico `@D`;
+ * - `dump-failed`: `{reason}` quando a trajetória não chegou inteira após as novas tentativas;
  * - `log`: `{text, kind}` para o console técnico;
  * - `sent`: texto de cada comando enviado.
  */
@@ -75,8 +86,11 @@ export class OrthosisDevice extends EventTarget {
     this.info = null;
     this.trajectory = []; // [{t, ticks}] na escala de tempo ensinada
     this.dumpBuffer = null;
+    this.dumpRetries = 0;
+    this.dumpTimer = null;
     this.lastTelemetryAt = 0;
     this.queue = Promise.resolve();
+    this.connecting = null;
   }
 
   /** @return `true` enquanto há um transporte aberto. */
@@ -102,6 +116,22 @@ export class OrthosisDevice extends EventTarget {
    * @throws Error se o transporte não abrir.
    */
   async connect(transport) {
+    // Abrir de novo durante uma conexão criaria dois transportes entregando as
+    // mesmas linhas (ex.: reconexão automática ao plugar + toque em Conectar).
+    if (this.connecting) return this.connecting;
+    this.connecting = this._connect(transport);
+    try {
+      await this.connecting;
+    } finally {
+      this.connecting = null;
+    }
+  }
+
+  /**
+   * @brief Faz a conexão de fato (veja connect()).
+   * @param transport Transporte ainda fechado.
+   */
+  async _connect(transport) {
     if (this.transport) await this.disconnect();
     transport.onLine = (line) => this._handleLine(line);
     transport.onClose = (reason) => {
@@ -116,8 +146,8 @@ export class OrthosisDevice extends EventTarget {
     this._emit("connection", { connected: true, label: transport.label });
     // A placa pode ter reiniciado ao abrir a porta; repete o pedido depois.
     this.send("info");
-    this.send("d");
-    setTimeout(() => this.connected && !this.info && (this.send("info"), this.send("d")), 1500);
+    this.requestTrajectory();
+    setTimeout(() => this.connected && !this.info && (this.send("info"), this.requestTrajectory()), 1500);
   }
 
   /** Fecha o transporte atual, se houver. */
@@ -146,6 +176,15 @@ export class OrthosisDevice extends EventTarget {
         return false;
       });
     return this.queue;
+  }
+
+  /**
+   * @brief Pede a trajetória salva (comando `d`).
+   * @param retry `true` quando é uma nova tentativa depois de um CSV incompleto.
+   */
+  requestTrajectory(retry = false) {
+    if (!retry) this.dumpRetries = 0;
+    this.send("d");
   }
 
   /**
@@ -198,22 +237,21 @@ export class OrthosisDevice extends EventTarget {
    * @param line Linha sem a quebra de linha.
    */
   _handleLine(line) {
-    if (this.dumpBuffer !== null) {
-      if (line.startsWith("#")) {
-        this.trajectory = this.dumpBuffer;
-        this.dumpBuffer = null;
-        this._emit("trajectory", this.trajectory);
-        return;
-      }
-      const cells = line.split(",");
-      if (cells.length === 4 && /^\d+$/.test(cells[0])) {
+    if (this.dumpBuffer !== null && !line.startsWith("@") && line !== CSV_HEADER) {
+      if (line.startsWith("#")) return this._finishDump(line);
+      // Linhas corrompidas no meio do CSV são contadas e conferidas no final.
+      if (CSV_ROW_RE.test(line)) {
+        const cells = line.split(",");
         this.dumpBuffer.push({ t: Number(cells[0]), ticks: Number(cells[2]) });
-        return;
+      } else {
+        this._emit("log", { text: "Linha do CSV corrompida: " + line, kind: "error" });
       }
-      if (!line.startsWith("@")) this.dumpBuffer = null; // dump interrompido
+      return;
     }
     if (line === CSV_HEADER) {
       this.dumpBuffer = [];
+      clearTimeout(this.dumpTimer);
+      this.dumpTimer = setTimeout(() => this._retryDump("o CSV não terminou"), DUMP_TIMEOUT_MS);
       return;
     }
 
@@ -228,7 +266,9 @@ export class OrthosisDevice extends EventTarget {
     if (line.startsWith("@D,")) {
       const parts = line.split(",");
       if (parts[1] === "REC") {
-        this._emit("rec-sample", { t: Number(parts[2]), ticks: Number(parts[4]) });
+        if (parts.length === 5 && parts.slice(2).every((v) => NUMBER_RE.test(v))) {
+          this._emit("rec-sample", { t: Number(parts[2]), ticks: Number(parts[4]) });
+        }
       } else if (parts[1] === "PLAY") {
         const kv = parseKeyValues(parts.slice(3));
         this._emit("play-sample", { t: Number(parts[2]), target: kv.target, actual: kv.actual });
@@ -242,12 +282,55 @@ export class OrthosisDevice extends EventTarget {
   }
 
   /**
+   * @brief Fecha o CSV no `# N amostras` e só aceita a trajetória se vieram as N linhas.
+   * @param line Linha final do CSV.
+   */
+  _finishDump(line) {
+    clearTimeout(this.dumpTimer);
+    const match = /^#\s*(\d+)/.exec(line);
+    const expected = match ? Number(match[1]) : -1;
+    const samples = this.dumpBuffer;
+    const received = samples.length;
+    this.dumpBuffer = null;
+    if (expected !== received) {
+      this._retryDump(`recebidas ${received} de ${expected} amostras`);
+      return;
+    }
+    this.dumpRetries = 0;
+    this.trajectory = samples;
+    this._emit("trajectory", this.trajectory);
+  }
+
+  /**
+   * @brief Pede a trajetória de novo depois de um CSV incompleto.
+   * @param reason Motivo, mostrado no console técnico.
+   */
+  _retryDump(reason) {
+    clearTimeout(this.dumpTimer);
+    this.dumpBuffer = null;
+    if (!this.connected) return;
+    if (this.dumpRetries >= DUMP_RETRIES) {
+      this._emit("log", { text: `Trajetória não recebida (${reason}).`, kind: "error" });
+      this._emit("dump-failed", { reason });
+      return;
+    }
+    this.dumpRetries += 1;
+    this._emit("log", { text: `Trajetória incompleta (${reason}); pedindo de novo.`, kind: "error" });
+    this.requestTrajectory(true);
+  }
+
+  /**
    * @brief Lê uma linha `@T` e emite `telemetry`.
    * @param line Linha completa, começando por `@T,`.
    */
   _parseTelemetry(line) {
     const values = line.split(",").slice(1);
-    if (values.length < 18) return;
+    // Uma linha cortada ou emendada com outra mudaria o significado dos campos
+    // (o pé "saltaria" na tela): só aceita a linha inteira e numérica.
+    if (!TELEMETRY_LENGTHS.includes(values.length) || !values.every((v) => NUMBER_RE.test(v))) {
+      this._emit("log", { text: "Telemetria corrompida ignorada: " + line, kind: "error" });
+      return;
+    }
     const telemetry = {};
     TELEMETRY_FIELDS.forEach((field, index) => {
       telemetry[field] = index < values.length ? Number(values[index]) : 0;

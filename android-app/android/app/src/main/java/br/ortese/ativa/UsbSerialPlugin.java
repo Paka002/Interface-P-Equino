@@ -28,6 +28,8 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * @brief Plugin Capacitor que dá ao app web acesso à porta serial USB (OTG).
@@ -63,6 +65,11 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
     private static final int BAUD_RATE = 115200;
     /** Tempo máximo de uma escrita na porta, em ms. */
     private static final int WRITE_TIMEOUT_MS = 1000;
+    /**
+     * Buffer de leitura USB, em bytes. Maior que um pacote (64 bytes), para
+     * receber vários pacotes por leitura e não deixar a placa esperando.
+     */
+    private static final int READ_BUFFER_SIZE = 16 * 1024;
 
     /** Serviço de USB do Android. */
     private UsbManager usbManager;
@@ -74,6 +81,12 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
     private PluginCall pendingOpenCall;
     /** Bytes de um caractere UTF-8 que chegou partido entre dois pacotes USB. */
     private ByteBuffer pendingBytes = ByteBuffer.allocate(0);
+    /**
+     * Thread que decodifica e entrega os dados ao JavaScript. Assim a thread de
+     * leitura USB só lê e copia: se ela atrasar, o USB nativo do ESP32-S3
+     * descarta o que não couber no buffer dele e as linhas chegam cortadas.
+     */
+    private final ExecutorService eventExecutor = Executors.newSingleThreadExecutor();
     /** Decodificador UTF-8 que troca bytes inválidos em vez de falhar. */
     private final CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
         .onMalformedInput(CodingErrorAction.REPLACE)
@@ -117,6 +130,7 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
     @Override
     protected void handleOnDestroy() {
         closePort();
+        eventExecutor.shutdownNow();
         try {
             getContext().unregisterReceiver(usbReceiver);
         } catch (IllegalArgumentException ignored) {
@@ -254,6 +268,7 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         decoder.reset();
         pendingBytes = ByteBuffer.allocate(0);
         ioManager = new SerialInputOutputManager(port, this);
+        ioManager.setReadBufferSize(Math.max(READ_BUFFER_SIZE, port.getReadEndpoint().getMaxPacketSize()));
         ioManager.start();
         JSObject result = new JSObject();
         result.put("name", driver.getDevice().getProductName());
@@ -307,13 +322,24 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
     }
 
     /**
-     * @brief Decodifica os bytes recebidos e emite `data` com o texto.
+     * @brief Recebe bytes da placa (thread de leitura USB) e os repassa para decodificar.
      *
-     * Um caractere UTF-8 partido entre dois pacotes fica guardado até chegar o resto.
+     * Não faz nada demorado aqui, para a leitura continuar sem pausas.
      * @param data Bytes recebidos da placa.
      */
     @Override
     public void onNewData(byte[] data) {
+        eventExecutor.execute(() -> deliver(data));
+    }
+
+    /**
+     * @brief Decodifica os bytes recebidos e emite `data` com o texto.
+     *
+     * Roda na thread eventExecutor, na ordem de chegada. Um caractere UTF-8
+     * partido entre dois pacotes fica guardado até chegar o resto.
+     * @param data Bytes recebidos da placa.
+     */
+    private void deliver(byte[] data) {
         CharBuffer chars;
         synchronized (decoder) {
             ByteBuffer input = ByteBuffer.allocate(pendingBytes.remaining() + data.length);
@@ -338,6 +364,7 @@ public class UsbSerialPlugin extends Plugin implements SerialInputOutputManager.
         closePort();
         JSObject event = new JSObject();
         event.put("reason", e.getMessage());
-        notifyListeners("detached", event);
+        // Depois dos dados que ainda estão na fila, para manter a ordem.
+        eventExecutor.execute(() -> notifyListeners("detached", event));
     }
 }
