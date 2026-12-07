@@ -14,7 +14,7 @@ continua lá.
 2. **Conferir**: gráfico do movimento, dorsiflexão/plantiflexão máximas,
    amplitude, duração e confirmação de que está salvo na órtese.
 3. **Executar**: número de repetições (1, 5, 10, 20 ou contínuo), velocidade
-   (25–100% da ensinada), tempo estimado e progresso ao vivo.
+   (10–100% da ensinada), tempo estimado e progresso ao vivo.
 
 O desenho do tornozelo acompanha o pé em tempo real. Ele mostra a faixa ensinada
 e, durante a execução, o alvo. O botão vermelho **Emergência** fica sempre
@@ -30,9 +30,10 @@ e apresentações, sem hardware.
 ## Como usar no celular
 
 1. A página precisa ser servida por **HTTPS** (ou `localhost`), por exigência do
-   navegador para acessar USB. O jeito mais simples é o GitHub Pages: o workflow
-   `.github/workflows/pages.yml` publica a pasta `app/` a cada push na `master`
-   (ative em *Settings → Pages → Source: GitHub Actions*).
+   navegador para acessar USB. O app já está publicado no GitHub Pages:
+   <https://paka002.github.io/Interface-P-Equino/>. O workflow
+   `.github/workflows/pages.yml` publica a pasta `app/` a cada push na `master`.
+   No celular, o [APK](../android-app/README.md) é ainda mais confiável.
 2. Abra o endereço no **Google Chrome do Android** e use *Adicionar à tela
    inicial*. Depois disso, o app abre sem internet.
 3. Ligue o celular à porta **USB** (nativa) da ESP32‑S3, não à porta *UART*, e
@@ -44,9 +45,10 @@ reconhecido. Nesse caso, use um adaptador OTG (USB‑C macho → USB‑A fêmea)
 cabo USB‑A → C. O celular alimenta apenas a ESP32. **O servo continua precisando
 da fonte externa de 6–12 V.**
 
-Conexão: usa Web Serial quando o Chrome oferece (computador e Android recente).
-Caso contrário, usa WebUSB (CDC‑ACM). As duas usam 115200 bps com DTR/RTS
-desligados, para não reiniciar a placa.
+Conexão: no APK, usa o plugin USB nativo. No navegador, usa Web Serial quando o
+Chrome oferece (computador e Android recente); caso contrário, WebUSB
+(CDC‑ACM). Todas usam 115200 bps com DTR/RTS desligados, para não reiniciar a
+placa.
 
 ## Testar no computador
 
@@ -56,18 +58,20 @@ python3 -m http.server 8000
 # abra http://localhost:8000 no Chrome/Edge
 ```
 
-## Estrutura e migração para app nativo
+## Estrutura
 
 | Arquivo | Papel |
 |---|---|
-| `js/transport.js` | Como os bytes chegam: Web Serial, WebUSB e simulador |
+| `index.html`, `css/style.css` | Telas e estilo |
+| `js/app.js` | Interação, retorno visual (pé, faixa, gráfico) e botões |
 | `js/protocol.js` | Protocolo do firmware (`@T`, `@I`, `@E`, `@D`) e conversão para graus |
-| `js/app.js` | Telas e interação |
+| `js/transport.js` | Como os bytes chegam: Web Serial, WebUSB, plugin nativo do APK e simulador |
+| `sw.js`, `manifest.webmanifest` | Funcionamento offline e instalação (PWA) |
 
-Para virar um app Android de loja, empacote esta pasta com **Capacitor** (ou uma
-TWA) e escreva só um novo transporte. Por exemplo, `CapacitorSerialTransport`,
-usando um plugin USB‑serial nativo com os mesmos métodos `open`, `write`,
-`close`, `onLine` e `onClose`. Protocolo e telas não mudam.
+Todos os transportes têm a mesma interface (`open`, `write`, `close`, `onLine`,
+`onClose`). Por isso, o [APK](../android-app/README.md) usa exatamente estas
+telas, trocando só a conexão. O código está documentado no padrão Doxygen (veja
+o [README principal](../README.md#documentação-do-código-doxygen)).
 
 ## Protocolo usado pelo app
 
