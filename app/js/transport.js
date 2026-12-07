@@ -222,6 +222,99 @@ export class WebUsbCdcTransport {
 }
 
 // ---------------------------------------------------------------------------
+// App Android (Capacitor): USB OTG nativo via plugin UsbSerial (Java).
+// ---------------------------------------------------------------------------
+// O app não carrega @capacitor/core (não há bundler), então `registerPlugin`
+// não existe: fala direto com a ponte nativa que o Android injeta.
+let usbSerialPlugin = null;
+
+function nativeUsbSerial() {
+  const capacitor = window.Capacitor;
+  if (!capacitor || typeof capacitor.isNativePlatform !== "function" || !capacitor.isNativePlatform()) return null;
+  if (typeof capacitor.nativePromise !== "function" || typeof capacitor.addListener !== "function") return null;
+  if (!usbSerialPlugin) {
+    const call = (method) => (options = {}) => capacitor.nativePromise("UsbSerial", method, options);
+    usbSerialPlugin = {
+      list: call("list"),
+      open: call("open"),
+      write: call("write"),
+      close: call("close"),
+      addListener: async (eventName, callback) => capacitor.addListener("UsbSerial", eventName, callback),
+    };
+  }
+  return usbSerialPlugin;
+}
+
+export class NativeSerialTransport {
+  static isSupported() {
+    return nativeUsbSerial() !== null;
+  }
+
+  // Avisa quando a órtese é plugada com o app aberto.
+  static onAttached(callback) {
+    const plugin = nativeUsbSerial();
+    if (plugin) plugin.addListener("attached", callback);
+  }
+
+  static async hasAuthorizedDevice() {
+    const plugin = nativeUsbSerial();
+    if (!plugin) return false;
+    const { devices } = await plugin.list();
+    return devices.some((device) => device.hasPermission);
+  }
+
+  constructor() {
+    this.plugin = nativeUsbSerial();
+    this.label = "USB (app Android)";
+    this.onLine = () => {};
+    this.onClose = () => {};
+    this.listeners = [];
+    this.closed = false;
+  }
+
+  async open() {
+    const splitter = new LineSplitter((line) => this.onLine(line));
+    this.listeners.push(await this.plugin.addListener("data", (event) => splitter.push(event.data)));
+    this.listeners.push(
+      await this.plugin.addListener("detached", () => this._finish("Cabo desconectado.")),
+    );
+    try {
+      await this.plugin.open({});
+    } catch (error) {
+      await this._removeListeners();
+      // Mantém o mesmo nome de erro do Web Serial quando não há placa.
+      const wrapped = new Error(error.message || String(error));
+      if (error.code === "PERMISSION_DENIED") wrapped.name = "NotFoundError";
+      throw wrapped;
+    }
+    this.closed = false;
+  }
+
+  async write(text) {
+    await this.plugin.write({ data: text.replace(/[\r\n]+$/, "") + "\n" });
+  }
+
+  async close() {
+    try {
+      await this.plugin.close();
+    } catch (_) {}
+    await this._finish("Desconectado.");
+  }
+
+  async _removeListeners() {
+    for (const listener of this.listeners) await listener.remove();
+    this.listeners = [];
+  }
+
+  async _finish(reason) {
+    if (this.closed) return;
+    this.closed = true;
+    await this._removeListeners();
+    this.onClose(reason);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Simulador: imita o protocolo do firmware para demonstração e testes.
 // Na "gravação", simula o profissional movendo o pé com um ciclo suave.
 // ---------------------------------------------------------------------------

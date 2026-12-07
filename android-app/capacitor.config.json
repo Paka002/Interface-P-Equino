@@ -1,0 +1,8 @@
+{
+  "appId": "br.ortese.ativa",
+  "appName": "Órtese Ativa",
+  "webDir": "../app",
+  "android": {
+    "allowMixedContent": false
+  }
+}
