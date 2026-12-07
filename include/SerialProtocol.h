@@ -98,13 +98,22 @@ class SerialProtocol {
    */
   void diagnostic(const char *format, ...) __attribute__((format(printf, 2, 3)));
 
-  /// Emite uma linha `@T`.
+  /**
+   * @brief Emite uma linha de telemetria `@T`.
+   * @param snapshot Estado do servo e da aplicação neste instante.
+   */
   void telemetry(const TelemetrySnapshot &snapshot);
 
-  /// Emite uma linha `@I`.
+  /**
+   * @brief Emite o resumo `@I` da trajetória salva e dos ajustes.
+   * @param snapshot Dados a publicar.
+   */
   void info(const InfoSnapshot &snapshot);
 
-  /// Imprime a trajetória em CSV, terminando com `# N amostras`.
+  /**
+   * @brief Imprime a trajetória em CSV, terminando com `# N amostras`.
+   * @param trajectory Trajetória a exportar.
+   */
   void trajectoryCsv(const Trajectory &trajectory);
 
   /**

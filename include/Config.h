@@ -33,8 +33,7 @@ constexpr uint32_t RESPONSE_TIMEOUT_MS = 25;  ///< Espera máxima por resposta d
 
 /// @name Movimento
 /// @{
-/// Velocidade (unidades do servo) para movimentos manuais e ida ao ponto inicial.
-constexpr uint16_t DEFAULT_SPEED = 800;
+constexpr uint16_t DEFAULT_SPEED = 800;  ///< Velocidade (unidades do servo) dos movimentos manuais e da ida ao ponto inicial.
 /// Velocidade máxima na reprodução com a unidade grossa (0,732 RPM).
 constexpr uint16_t MAX_PLAYBACK_SPEED_COARSE = 1000;
 /// Velocidade máxima na unidade fina: 5100 × 0,0146 RPM ≈ 74,5 RPM,

@@ -11,7 +11,7 @@
 #include "OrthosisController.h"
 
 /// UART1 da ESP32, ligada ao adaptador FE-URT-2 do servo.
-HardwareSerial servoSerial(1);
+HardwareSerial servoSerial{1};
 
 /// Aplicação: comandos e mensagens pela USB (`Serial`), servo pela UART1.
 OrthosisController controller(Serial, servoSerial);
