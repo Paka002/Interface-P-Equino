@@ -5,7 +5,8 @@
  * Cada vez que a órtese ensina ou executa um movimento, a telemetria (`@T`, a
  * cada 250 ms) vira uma sessão salva no `localStorage`: ângulo, alvo, carga,
  * tensão e temperatura, mais os eventos (fim, parada, emergência, erros).
- * As sessões podem ser exportadas em CSV.
+ * Cada ensino guarda também o movimento ensinado, que pode ser exportado ou
+ * enviado de novo à órtese. As sessões podem ser exportadas em CSV.
  *
  * Nenhum dado do paciente é guardado: só data, tipo de sessão e leituras do
  * motor (ver LGPD na documentação do projeto).
@@ -66,7 +67,9 @@ function fileStamp(time) {
  * Uma sessão é `{id, kind, startedAt, endedAt, settings, samples, events}`:
  * - `kind`: `"teach"` (ensino) ou `"run"` (execução);
  * - `samples`: `[tempo_ms, ângulo, alvo|null, carga, tensão, temperatura, repetição]`;
- * - `events`: `[tempo_ms, nome, valor]`.
+ * - `events`: `[tempo_ms, nome, valor]`;
+ * - `trajectory` (só ensino): movimento salvo `[tempo_ms, ticks_continuos, ângulo]`,
+ *   com `trajectoryApproximate` = `true` se veio do desenho ao vivo.
  */
 export class ReadingsLog {
   /** @param storage Onde guardar (padrão: `localStorage`). */
@@ -128,6 +131,45 @@ export class ReadingsLog {
     this.sessions.length = Math.min(this.sessions.length, MAX_SESSIONS);
     this._save();
     return session;
+  }
+
+  /**
+   * @brief Guarda o movimento ensinado numa sessão de ensino (ativa ou já salva).
+   *
+   * O movimento chega depois do fim do ensino (comando `d`), por isso a sessão
+   * é procurada pelo id.
+   * @param id Identificador da sessão de ensino.
+   * @param points Pontos `[{t, ticks, angle}]` (tempo em ms, posição contínua, graus).
+   * @param approximate `true` se veio do desenho ao vivo, e não da órtese.
+   * @return `true` se a sessão foi encontrada.
+   */
+  attachTrajectory(id, points, approximate = false) {
+    const session = this.active && this.active.id === id ? this.active : this.sessions.find((s) => s.id === id);
+    if (!session) return false;
+    session.trajectory = points.map((p) => [p.t, p.ticks, Number(p.angle.toFixed(2))]);
+    session.trajectoryApproximate = approximate;
+    if (session !== this.active) this._save();
+    return true;
+  }
+
+  /**
+   * @brief CSV do movimento ensinado numa sessão, no formato que o app importa.
+   * @param session Sessão com `trajectory`.
+   * @return Texto do CSV (`tempo_ms,ticks_continuos,angulo_graus`).
+   */
+  trajectoryToCsv(session) {
+    const rows = ["tempo_ms,ticks_continuos,angulo_graus"];
+    for (const [t, ticks, angle] of session.trajectory || []) rows.push(`${t},${ticks},${angle}`);
+    return rows.join("\n") + "\n";
+  }
+
+  /**
+   * @brief Nome de arquivo sugerido para o movimento de uma sessão.
+   * @param session Sessão de ensino.
+   * @return Ex.: `movimento_2026-12-07_14-30-05.csv`.
+   */
+  trajectoryFileName(session) {
+    return `movimento_${fileStamp(session.startedAt)}.csv`;
   }
 
   /**
