@@ -18,6 +18,13 @@ OrthosisController controller(Serial, servoSerial);
 
 /// Inicializa a USB e a aplicação (chamado uma vez pelo Arduino).
 void setup() {
+#if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+  // A USB nativa do ESP32-S3 (HWCDC) tem só 256 bytes de saída por padrão. Se
+  // o celular atrasa a leitura, ela descarta os bytes mais antigos e as linhas
+  // chegam cortadas (pontos errados no gráfico, CSV do `d` recusado pelo app).
+  // Um buffer que comporta a trajetória inteira absorve esses atrasos.
+  Serial.setTxBufferSize(config::USB_TX_BUFFER_BYTES);
+#endif
   Serial.begin(config::USB_BAUD);
   controller.begin();
 }

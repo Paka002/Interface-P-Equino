@@ -51,7 +51,9 @@ const $$ = (selector) => Array.from(document.querySelectorAll(selector));
  */
 const ui = {
   mode: "offline", // offline | idle | teaching | positioning | running | nomotor | silent
-  liveRecording: [], // {t, angle}
+  liveRecording: [], // {t, ticks, angle}
+  awaitingTrajectory: false, // ensino concluído, movimento salvo ainda não recebido
+  pendingTeachId: null, // sessão de ensino que espera o movimento para o histórico
   livePlayback: [], // {t, angle}
   playbackClock: 0,
   repetitions: 5,
@@ -393,17 +395,43 @@ device.addEventListener("info", ({ detail: info }) => {
   renderReview();
 });
 
+/**
+ * @brief Guarda o movimento no histórico da sessão de ensino que acabou de terminar.
+ * @param points Pontos `[{t, ticks, angle}]`.
+ * @param approximate `true` se veio do desenho ao vivo, e não da órtese.
+ */
+function saveTeachHistory(points, approximate) {
+  const id = ui.pendingTeachId;
+  ui.pendingTeachId = null;
+  if (id === null || points.length < 2) return;
+  if (readings.attachTrajectory(id, points, approximate)) renderReadings();
+}
+
 device.addEventListener("trajectory", () => {
+  ui.awaitingTrajectory = false;
+  if (ui.pendingTeachId !== null) {
+    saveTeachHistory(trajectoryAngles().map((p, i) => ({ ...p, ticks: device.trajectory[i].ticks })), false);
+  }
   renderReview();
   updateMode();
 });
 
 device.addEventListener("dump-failed", () => {
+  // O gráfico continua com o desenho ao vivo, e é ele que vai para o histórico.
+  if (ui.pendingTeachId !== null) saveTeachHistory(ui.liveRecording, true);
+  renderReview();
   toast("Não foi possível ler o movimento salvo na órtese. Verifique o cabo e reconecte.", "error", 7000);
 });
 
 device.addEventListener("rec-sample", ({ detail }) => {
-  ui.liveRecording.push({ t: detail.t, angle: device.angleOf(detail.ticks) });
+  const points = ui.liveRecording;
+  const first = points[0];
+  // Fora de ordem = linha corrompida (ou resto de uma gravação anterior).
+  if (points.length && detail.t <= points[points.length - 1].t) return;
+  // Ângulo contínuo a partir do primeiro ponto, como no movimento salvo:
+  // angleOf() sozinho daria um salto de 360° ao cruzar ±180° do neutro.
+  const angle = first ? device.anglesOf([first.ticks, detail.ticks])[1] : device.angleOf(detail.ticks);
+  points.push({ t: detail.t, ticks: detail.ticks, angle });
   scheduleChart();
 });
 
@@ -422,10 +450,16 @@ device.addEventListener("event", ({ detail }) => {
   readings.event(detail.name, detail.value);
   switch (detail.name) {
     case "REC_START":
+      ui.liveRecording = [];
       toast("Motor solto. Mova o pé do paciente.", "info");
       break;
     case "REC_STOP":
       if (detail.value < 2) toast("Movimento curto demais; nada foi salvo.", "warning");
+      // Mantém o desenho ao vivo na tela até o movimento salvo chegar pelo `d`.
+      ui.awaitingTrajectory = detail.value >= 2;
+      // O REC_STOP chega antes da telemetria encerrar a sessão de ensino.
+      ui.pendingTeachId =
+        detail.value >= 2 && readings.active && readings.active.kind === "teach" ? readings.active.id : null;
       device.requestTrajectory();
       break;
     case "SAVED":
@@ -439,6 +473,7 @@ device.addEventListener("event", ({ detail }) => {
       device.requestTrajectory();
       break;
     case "CLEARED":
+      ui.awaitingTrajectory = false;
       device.trajectory = [];
       renderReview();
       updateMode();
@@ -537,13 +572,21 @@ function trajectoryAngles() {
   return device.trajectory.map((s, i) => ({ t: s.t, angle: angles[i] }));
 }
 
+/**
+ * @return `true` entre o fim do ensino e a chegada do movimento salvo, quando o
+ *         gráfico mostra o que foi desenhado ao vivo.
+ */
+function showingPendingRecording() {
+  return ui.mode !== "teaching" && ui.awaitingTrajectory && ui.liveRecording.length >= 2;
+}
+
 /** Atualiza o passo Revisar: números do movimento, faixa de amplitude e gráfico. */
 function renderReview() {
   const points = trajectoryAngles();
   const has = points.length >= 2;
   $("#reviewEmpty").hidden = has || ui.mode === "teaching";
   $("#reviewStats").hidden = !has || ui.mode === "teaching";
-  $("#chartWrap").hidden = !has && ui.mode !== "teaching";
+  $("#chartWrap").hidden = !has && ui.mode !== "teaching" && !showingPendingRecording();
   if (has) {
     const angles = points.map((p) => p.angle);
     const min = Math.min(...angles);
@@ -596,7 +639,7 @@ function drawChart() {
   const styles = getComputedStyle(document.body);
   const color = (name) => styles.getPropertyValue(name).trim();
   const teaching = ui.mode === "teaching";
-  const learned = teaching ? [] : trajectoryAngles();
+  const learned = teaching ? [] : showingPendingRecording() ? ui.liveRecording : trajectoryAngles();
   const live = teaching ? ui.liveRecording : ui.livePlayback;
   const all = learned.concat(live);
   if (!all.length) {
@@ -894,6 +937,9 @@ function renderReadings() {
       angles.length ? `${fmtAngle(Math.min(...angles))} a ${fmtAngle(Math.max(...angles))}` : null,
       session.kind === "run" && session.settings.repeticoes ? `${session.settings.repeticoes} rep.` : null,
       result,
+      session.trajectory
+        ? `movimento salvo (${session.trajectory.length} pontos${session.trajectoryApproximate ? ", do desenho ao vivo" : ""})`
+        : null,
     ].filter(Boolean);
 
     const item = document.createElement("li");
@@ -918,9 +964,40 @@ function renderReadings() {
       readings.remove(session.id);
       renderReadings();
     });
-    item.append(text, save, remove);
+    item.append(text, save);
+    if (session.trajectory && session.trajectory.length >= 2) {
+      const movement = document.createElement("button");
+      movement.type = "button";
+      movement.className = "btn btn-secondary small";
+      movement.textContent = "Movimento (CSV)";
+      movement.addEventListener("click", () =>
+        saveFile(readings.trajectoryFileName(session), readings.trajectoryToCsv(session)),
+      );
+      const reuse = document.createElement("button");
+      reuse.type = "button";
+      reuse.className = "btn btn-secondary small";
+      reuse.textContent = "Usar na órtese";
+      reuse.addEventListener("click", () => reuseMovement(session, title.textContent));
+      item.append(movement, reuse);
+    }
+    item.append(remove);
     list.append(item);
   }
+}
+
+/**
+ * @brief Envia à órtese, após confirmação, o movimento guardado numa sessão de ensino.
+ * @param session Sessão com `trajectory`.
+ * @param label Nome da sessão mostrado na confirmação.
+ */
+async function reuseMovement(session, label) {
+  if (ui.mode !== "idle") return toast("Conecte a órtese e espere ela ficar pronta.", "warning");
+  const ok = await confirmDialog(
+    "Usar movimento do histórico",
+    `Substituir o movimento da órtese pelo de "${label}" (${session.trajectory.length} pontos)?`,
+    "Usar",
+  );
+  if (ok) await device.uploadTrajectory(session.trajectory.map(([t, ticks]) => ({ t, ticks })));
 }
 
 /**

@@ -21,6 +21,8 @@ constexpr const char *FIRMWARE_VERSION = "2.0.0";
 
 /// Velocidade da porta USB (CDC) que fala com o app/computador.
 constexpr uint32_t USB_BAUD = 115200;
+/// Buffer de saída da USB nativa: cabe o CSV de 600 amostras do comando `d` (~15 KB).
+constexpr size_t USB_TX_BUFFER_BYTES = 16 * 1024;
 
 /// @name Barramento do servo (UART1 da ESP32 ligada à FE-URT-2)
 /// @{

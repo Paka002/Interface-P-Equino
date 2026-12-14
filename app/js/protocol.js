@@ -41,7 +41,34 @@ const NUMBER_RE = /^-?\d+(\.\d+)?$/;
 /** Linha de dados do CSV de `d`: tempo, posição bruta, contínua e graus. */
 const CSV_ROW_RE = /^\d+,\d+,-?\d+,-?\d+(\.\d+)?$/;
 /** Quantas vezes o app pede a trajetória de novo se ela chegar incompleta. */
-const DUMP_RETRIES = 3;
+const DUMP_RETRIES = 5;
+/** Espera, em ms, antes de pedir a trajetória de novo (deixa a USB se recuperar). */
+const DUMP_RETRY_DELAY_MS = 400;
+
+/**
+ * @brief Decodifica o registrador de posição do servo (bit 15 = sinal), como o firmware.
+ * @param raw Valor bruto de 16 bits.
+ * @return Posição com sinal, em passos.
+ */
+function decodeSigned(raw) {
+  const magnitude = raw & 0x7fff;
+  return raw & 0x8000 ? -magnitude : magnitude;
+}
+
+/**
+ * @brief Confere se a posição bruta e a contínua são a mesma (a menos de voltas inteiras).
+ *
+ * O firmware manda as duas em cada amostra. Uma linha que chegou com dígitos
+ * faltando quase sempre quebra essa igualdade, e o ponto viraria um "pulo".
+ * @param raw Posição bruta lida do servo.
+ * @param continuous Posição contínua (desenrolada).
+ * @return `true` se as duas são coerentes.
+ */
+function consistentTicks(raw, continuous) {
+  if (raw > 0xffff) return false;
+  const difference = decodeSigned(raw) - continuous;
+  return ((difference % TICKS_PER_TURN) + TICKS_PER_TURN) % TICKS_PER_TURN === 0;
+}
 /** Tempo máximo, em ms, para receber o CSV inteiro depois do cabeçalho. */
 const DUMP_TIMEOUT_MS = 4000;
 
@@ -240,9 +267,16 @@ export class OrthosisDevice extends EventTarget {
     if (this.dumpBuffer !== null && !line.startsWith("@") && line !== CSV_HEADER) {
       if (line.startsWith("#")) return this._finishDump(line);
       // Linhas corrompidas no meio do CSV são contadas e conferidas no final.
-      if (CSV_ROW_RE.test(line)) {
-        const cells = line.split(",");
-        this.dumpBuffer.push({ t: Number(cells[0]), ticks: Number(cells[2]) });
+      const cells = line.split(",").map(Number);
+      const previous = this.dumpBuffer[this.dumpBuffer.length - 1];
+      if (
+        CSV_ROW_RE.test(line) &&
+        consistentTicks(cells[1], cells[2]) &&
+        // A coluna de graus é ticks × 360 / 4095 com 3 casas (veja SerialProtocol.cpp).
+        Math.abs(cells[3] - (cells[2] * 360) / 4095) < 0.01 &&
+        (!previous || cells[0] >= previous.t)
+      ) {
+        this.dumpBuffer.push({ t: cells[0], ticks: cells[2] });
       } else {
         this._emit("log", { text: "Linha do CSV corrompida: " + line, kind: "error" });
       }
@@ -266,8 +300,15 @@ export class OrthosisDevice extends EventTarget {
     if (line.startsWith("@D,")) {
       const parts = line.split(",");
       if (parts[1] === "REC") {
-        if (parts.length === 5 && parts.slice(2).every((v) => NUMBER_RE.test(v))) {
+        if (
+          parts.length === 5 &&
+          parts.slice(2).every((v) => NUMBER_RE.test(v)) &&
+          consistentTicks(Number(parts[3]), Number(parts[4]))
+        ) {
           this._emit("rec-sample", { t: Number(parts[2]), ticks: Number(parts[4]) });
+        } else {
+          this._emit("log", { text: "Amostra corrompida ignorada: " + line, kind: "error" });
+          return;
         }
       } else if (parts[1] === "PLAY") {
         const kv = parseKeyValues(parts.slice(3));
@@ -316,7 +357,7 @@ export class OrthosisDevice extends EventTarget {
     }
     this.dumpRetries += 1;
     this._emit("log", { text: `Trajetória incompleta (${reason}); pedindo de novo.`, kind: "error" });
-    this.requestTrajectory(true);
+    this.dumpTimer = setTimeout(() => this.connected && this.requestTrajectory(true), DUMP_RETRY_DELAY_MS);
   }
 
   /**
